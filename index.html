@@ -179,7 +179,7 @@
 </section>
 
 <section id="orderUp" class="screen" hidden>
-  <div class="card"><p>One small coffee: $20</p></div>
+  <div class="card"><p>One small coffee</p></div>
   <div class="actions">
     <button id="hotBtn" class="btn">Hot</button>
     <button id="coldBtn" class="btn cold">Cold</button>
@@ -305,7 +305,7 @@ const TUNE = [0, null, 4, 7, null, 7, 9, 7, 5, null, 9, 12, null, 12, 9, 7, 4, n
 const BASS = [-24, -24, -19, -19, -24, -17, -17, -24];
 const pitch = n => 523.25 * Math.pow(2, n / 12);
 function music() {
-  if (!audio || !(mode === 'play' || mode === 'turn' || (mode === 'ending' && !(trip && trip.on && !['ride', 'trade', 'store', 'bridge'].includes(trip.s)) && !(race && race.on && race.s === 'light') && ((endT > CUT && endT < SLIP) || endT > HOP + .7)))) { beat = 0; return; }
+  if (!audio || !(mode === 'play' || mode === 'turn' || (mode === 'ending' && !(trip && trip.on && ['later', 'moon', 'crash', 'ring', 'duck', 'loud'].includes(trip.s)) && !(race && race.on && race.s === 'light') && ((endT > CUT && endT < SLIP) || endT > HOP + .7)))) { beat = 0; return; }
   const now = audio.currentTime;
   if (nextNote < now - .3) nextNote = now + .05;
   while (nextNote < now + .1) {
@@ -418,10 +418,10 @@ function startEnding() {
 }
 function gameOver() {
   $('skipBtn').hidden = true;
-  $('overTitle').textContent = race && race.won !== null ? (race.won ? 'Doc wins!' : 'Left behind!') : bal && bal.won ? 'Not a drop!' : 'Good as new!';
+  $('overTitle').textContent = race && race.won !== null ? 'Left behind!' : 'Good as new!';
   $('day').textContent = trip && trip.done ? `SPY: −$20,000,000. Bridge: +${trip.bonus}` : '';
-  $('race').textContent = !race || race.won === null ? '' : `${race.won ? 'Beat' : 'Lost to'} the Embody of Cars: +${race.bonus}`;
-  $('coffee').textContent = !bal ? '' : bal.won ? `$20 coffee, home safe: +${bal.bonus}` : `Held the $20 coffee ${count(Math.floor(bal.t), 'second')}: +${bal.bonus}`;
+  $('race').textContent = !race || race.won === null ? '' : `Zek ${race.led ? 'zoomed past Doc at the line' : 'got there first'}: +${race.bonus}`;
+  $('coffee').textContent = !bal ? '' : `Held the coffee ${bal.held ? 'all ' + DRIVE + ' seconds' : count(Math.floor(bal.t), 'second')}: +${bal.bonus}`;
   mode = 'over'; overAt = performance.now(); donkey.sad = 1e9;
   keys.left = keys.right = false; target = null;
   const isRecord = score > best;
@@ -481,14 +481,16 @@ function spawn() {
   drop(gold ? (phase === 'ai' ? 'gpu' : 'boot') : pick(GOOD[phase]), x, land, false, gold);
 
   // Things to avoid land beside the next catch, or right where Doc was just standing.
-  const warm = mode === 'title' || phase === 'ai' || phaseEaten >= 2;
-  if (warm && Math.random() < Math.min(.6, .34 + .03 * level)) {
+  const hot = phase === 'doc' && mode === 'play', warm = hot || mode === 'title' || phase === 'ai';
+  if (warm && Math.random() < (hot ? .85 : Math.min(.6, .34 + .03 * level))) {
     const kind = pick(BAD[phase]), mid = lastLand + gap * .5;
     if (Math.random() < .35 && gap > .8 && mid - time > .9) drop(kind, lastX, mid, true);
     else {
       const away = Math.sign(x - lastX) || 1, d = rand(135, 230);
       const spot = [x + away * d, x - away * d, x + away * 125, x - away * 125].find(v => v >= lo && v <= hi);
       if (spot !== undefined) drop(kind, spot, Math.max(time + .8, land - rand(.05, .25)), true);
+      // The friendly half rains a little extra, well clear of the way to the shoe
+      if (hot && Math.random() < .6) { const free = [x + away * rand(250, 380), x + away * 210].find(v => v >= lo && v <= hi && Math.abs(v - (spot ?? 1e9)) > 80); if (free !== undefined) drop(pick(BAD.doc), free, Math.max(time + .9, land + rand(-.2, .3)), true); }
     }
   }
   lastLand = land; lastX = x;
@@ -622,6 +624,7 @@ function hill(base, amp, len, off, color) {
   for (let x = 0; x <= W + 20; x += 20) ctx.lineTo(x, base - Math.sin((x - W / 2) / len + off) * amp - Math.sin((x - W / 2) / len * 2.3 + off * 2) * amp * .3);
   ctx.lineTo(W + 20, H); ctx.closePath(); ctx.fillStyle = color; ctx.fill();
 }
+let landWas = '';
 function scenery() {
   const step = Math.round(sky * 50) / 50, p = step < 1 ? step : 1 + (step - 1) * 2;
   const i = Math.min(2, Math.floor(p)), t = p - i, c = {}, night = clamp((step - 1.3) / .7, 0, 1);
@@ -646,7 +649,9 @@ function scenery() {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-  if (mode === 'ending' && endT < STOP) land(c, night); else layer('land', `${step}/${pan}`, () => land(c, night));
+  // Only worth keeping a copy of the land while it stands still
+  const here = `${step}/${pan}/${ground}`, still = here === landWas; landWas = here;
+  if (still) layer('land', here, () => land(c, night)); else land(c, night);
 }
 function land(c, night) {
   hill(ground - 82, 34, 210, .6 + pan / 1500, c.far);
@@ -1021,6 +1026,34 @@ function blackout() {
   } else if (T >= 3.9) terminal('DOC 2.0 ONLINE', H * .54, 32, '#ff5040');
 }
 
+/* ---------- Camera moves: one shot melts or swings into the next, never a cut ---------- */
+const bufs = []; let depth = 0;
+function buffered(fn) {
+  const c = bufs[depth] || (bufs[depth] = document.createElement('canvas'));
+  if (c.width !== canvas.width || c.height !== canvas.height) { c.width = canvas.width; c.height = canvas.height; }
+  const main = ctx; ctx = c.getContext('2d', { alpha: false }); ctx.setTransform(px, 0, 0, px, 0, 0); ctx.globalAlpha = 1;
+  depth++; fn(); depth--; ctx = main; return c;
+}
+function mixIn(a, fn) { if (a <= 0) return; const c = buffered(fn); ctx.globalAlpha = clamp(a, 0, 1); ctx.drawImage(c, 0, 0, W, H); ctx.globalAlpha = 1; }
+function whip(q, from, to) {
+  if (calm) { from(); mixIn(q, to); return; }
+  const e = ramp(q, 0, 1); ctx.save(); ctx.translate(-e * W, 0); from(); ctx.restore();
+  ctx.drawImage(buffered(to), (1 - e) * W, 0, W, H);
+}
+// Push in on a point: k 0 is the plain view, 1 is right up close
+function pushIn(k, x, y, near, fn) {
+  if (k <= 0 || calm) { fn(); return; }
+  const z = near ** k; ctx.save(); ctx.translate(lerp(x, W / 2, k), lerp(y, H * .5, k)); ctx.scale(z, z); ctx.translate(-x, -y); fn(); ctx.restore();
+}
+function fadeBlack(a) { if (a <= 0) return; ctx.globalAlpha = clamp(a, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
+const carScale = () => clamp(W / 420, 1, 1.18);
+// Drives c along: up to cruising speed, or smoothly to a halt at a point. True once stopped there.
+function roll(c, dt, stopAt = Infinity) {
+  const rem = stopAt - c.pan; c.v += clamp(Math.min(CRUISE, Math.sqrt(Math.max(0, 800 * rem))) - c.v, -1500 * dt, 460 * dt);
+  c.pan += Math.max(c.v, 14) * dt; if (c.pan < stopAt) return false;
+  c.pan = stopAt; c.v = 0; return true;
+}
+
 /* ---------- The ending: Doc goes for coffee ---------- */
 const DRIVE = 20, BAL = 10.42, ORDER = 7.5;
 const CUT = 2.2, STOP = 6.2, CLOSE = 9.2, SLIP = 10.5, DEAD = 12.4, HOSE = 13.4, HOP = 14.1, REACH = 14.9, SPRAY = 15.7, END = 19.5, CRUISE = 520;
@@ -1046,10 +1079,10 @@ function stepBalance(dt) {
   b.v *= Math.exp(-1.1 * dt); b.a += b.v * dt;
   if (Math.abs(b.a) > .68 && Math.floor(b.t * 6) !== Math.floor((b.t - dt) * 6)) tone('square', 880, 880, .05, .04);
   if (Math.abs(b.a) >= 1) { b.on = false; b.side = Math.sign(b.a); b.a = b.side; b.bonus = Math.floor(b.t) * 20; score += b.bonus; }
-  else if (b.t >= DRIVE) { b.on = false; b.side = 0; b.bonus = DRIVE * 20 + 500; score += b.bonus; b.won = true; sfx.gold(); beginRace('light'); }
+  else if (b.t >= DRIVE) { b.on = false; b.side = 0; b.held = true; b.side = b.a < 0 ? -1 : 1; b.bonus = DRIVE * 20 + 500; score += b.bonus; b.jolt = .4; if (!calm) shake = .3; tone('sine', 95, 40, .3, .4); crunch(0, .5); }
 }
 function stepEnding(dt) {
-  if (winT) { winT += dt; if (winT >= 5.5) gameOver(); return; }
+  if (winT) { winT += dt; if (winT >= 6.3) gameOver(); return; }
   if (race && race.on) { stepRace(dt); return; }
   if (order && order.on) {
     order.t += dt;
@@ -1183,14 +1216,14 @@ function carShell() {
 }
 function driveScene(T) {
   const v = speedAt(T), s = clamp(W / 420, 1, 1.18), road = ground + 44, x = W / 2 - 18 * s;
-  pan = panAt(T);
+  pan = panAt(T) + trip.off;
   donkey.sad = order && order.on && order.pick && order.t < .8 ? .1 : 0; donkey.v = v * SPEED * .75; donkey.step = T * 8; donkey.look = T < STOP ? .5 : T < 8.4 ? 1 : 0;
   scenery();
-  roadway();
+  roadway(); drawMarks(trip);
 
   ctx.save(); ctx.translate(x, road); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
-  const gap = (panAt(STOP) - pan) / s;
-  if (gap < W / s + 260) { ctx.save(); ctx.translate(gap + 74, 0); coffeeShop(); rr(102, -96, 60, 48, 4); paint('#2f3a3a', 3.5); label('SMALL', 132, -78, 13, CREAM); label('$20', 132, -56, 20, '#ffe27a'); ctx.restore(); }
+  const gap = (panAt(STOP) + trip.off - pan) / s;
+  if (gap < W / s + 260) { ctx.save(); ctx.translate(gap + 74, 0); coffeeShop(); rr(102, -96, 60, 48, 4); paint('#2f3a3a', 3.5); label('HOT', 132, -77, 15, '#ffb37a'); label('COLD', 132, -57, 15, '#9adcf0'); ctx.restore(); }
 
   ctx.fillStyle = 'rgba(30,20,15,.3)'; oval(0, 0, 165, 10); ctx.fill();
   if (v > .1) { ctx.fillStyle = 'rgba(255,255,255,.55)'; for (let i = 0; i < 3; i++) { const k = (T * 2.4 + i / 3) % 1; oval(-166 - k * 60, -24 - k * 14, 5 + k * 11, 5 + k * 9); ctx.fill(); } }
@@ -1209,11 +1242,11 @@ function driveScene(T) {
     if (T > ORDER && !(order && order.on && !(order.pick && order.t > 1.1))) { if (held) arm(8, -72, cx - 4, cy + 14); cup(cx, cy, 0, .8); steam(cx, cy - 32); }
     if (T > 6.4 && T < ORDER) bubble('Small coffee, please!', -90, -262);
     if (order && order.on) {
-      if (!order.pick) bubble("That's $20. Hot or cold?", 112, -210);
+      if (!order.pick) bubble('Hot or cold?', 112, -210);
       else {
-        bubble(order.t < .8 ? '$20?!' : `${iced ? 'Cold' : 'Hot'}, please.`, -74, -262);
+        if (order.t > .25) bubble(`${iced ? 'Cold' : 'Hot'}, please.`, -74, -262);
         const p = ramp(order.t, .8, 1.35), mx = lerp(10, 112, p), my = lerp(-96, -132, p);
-        if (p < 1) { arm(-6, -72, mx - 14, my + 4); ctx.save(); ctx.translate(mx, my); ctx.rotate(-.15); rr(-19, -10, 38, 20, 2); paint('#8fc98a', 3); label('$20', 0, 5, 14, '#24562c', 'Nunito, "Trebuchet MS", sans-serif'); ctx.restore(); }
+        if (p < 1) { arm(-6, -72, mx - 14, my + 4); ctx.save(); ctx.translate(mx, my); ctx.rotate(-.15); rr(-19, -10, 38, 20, 2); paint('#8fc98a', 3); oval(0, 0, 6, 6); paint('#c4e6bd', 2); ctx.restore(); }
       }
     }
     if (T > 8.45) bubble('Mmm.', -60, -262);
@@ -1315,7 +1348,7 @@ function spillScene(T) {
   }
   ctx.restore();
   if (bal && T < SLIP + .6) balanceMeter(cx);
-  if (T > SLIP && T < 12.6) { ctx.globalAlpha = clamp((12.6 - T) * 4, 0, 1); caption('Oops!', H * .4, 54); ctx.globalAlpha = 1; }
+  if (T > SLIP && T < 12.6) { ctx.globalAlpha = clamp((12.6 - T) * 4, 0, 1); caption(bal && bal.held ? 'So close!' : 'Oops!', H * .4, 54); ctx.globalAlpha = 1; }
 }
 /* The upside-down U: keep the marker off both ends */
 function balanceMeter(cx) {
@@ -1324,7 +1357,7 @@ function balanceMeter(cx) {
   ctx.lineCap = 'round'; arc(-1, 1, 28, INK); ctx.lineCap = 'butt';
   arc(-1, 1, 18, '#d9402b'); arc(-.68, .68, 18, '#ffc928'); arc(-.34, .34, 18, '#5fae5a');
   const drop = dead ? clamp((endT - BAL) * 3, 0, 1) : 0;
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(a * span * (1 + drop * .25)); ctx.translate(0, -R + drop * 90);
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate((bal.held ? lerp(a, bal.side, drop) : a) * span * (1 + drop * .25)); ctx.translate(0, -R + drop * 90);
   if (hot && !dead) ctx.translate(Math.sin(time * 50) * 1.6, 0);
   ctx.beginPath(); ctx.moveTo(0, 9); ctx.lineTo(-15, -20); ctx.quadraticCurveTo(0, -31, 15, -20); ctx.closePath(); ctx.lineJoin = 'round'; paint(hot ? '#ff5040' : CREAM); ctx.restore();
   if (dead) return;
@@ -1337,9 +1370,9 @@ function balanceMeter(cx) {
 }
 /* Home, with the coffee still in the cup */
 function homeScene(T) {
-  const s = clamp(W / 420, 1, 1.18), roll = 1 - ramp(T, 0, 1.3), x = W / 2 - 18 * s - roll * (W * .5 + 220);
-  scenery(); roadway();
-  ctx.save(); ctx.translate(W / 2 + 22 * s, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
+  const s = carScale(), u = clamp(2.4 - T, 0, 2.4), rem = u < 1.4 ? CRUISE * u * u / 2.8 : CRUISE * (u - .7), x = W / 2 - 18 * s;
+  pan = 9000 - rem; scenery(); roadway();
+  ctx.save(); ctx.translate(W / 2 + 22 * s + rem, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
   rr(-160, -222, 310, 180, 4); paint('#f6e7c6');
   ctx.beginPath(); ctx.moveTo(-190, -214); ctx.lineTo(-5, -330); ctx.lineTo(180, -214); ctx.closePath(); paint('#a92a19');
   rr(74, -330, 32, 62, 3); paint('#8a4b2d'); ctx.beginPath(); ctx.moveTo(-190, -214); ctx.lineTo(-5, -330); ctx.lineTo(180, -214); ctx.closePath(); paint('#a92a19');
@@ -1350,41 +1383,43 @@ function homeScene(T) {
   ctx.save(); ctx.translate(x, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
   ctx.fillStyle = 'rgba(30,20,15,.3)'; oval(0, 0, 165, 10); ctx.fill();
   rr(-88, -112, 26, 62, 9); paint('#f1e3cf');
-  ctx.save(); ctx.beginPath(); ctx.rect(-200, -420, 400, 360); ctx.clip(); ctx.translate(-26, -34); docAs({ v: roll * SPEED * .5, step: 0, look: 0, sad: 0, open: 0, chew: 0, hot: 0 }, true); ctx.restore();
-  carGlass(); arm(-46, -70, 20, -90); pan = -roll * 900; carShell(); pan = 0;
-  const lift = ramp(T, 1.7, 2.2) * 26; if (bal && bal.won) { arm(8, -72, 30, -108 - lift); cup(34, -124 - lift, 0, .8); steam(34, -156 - lift); }
-  if (T > 1.5 && T < 3.4) bubble(bal && bal.won ? 'Not a drop.' : 'What a day.', -60, -262); else if (T >= 3.4 && mode !== 'over') bubble(bal && bal.won ? 'Worth $20.' : 'Never trading again.', -60, -262);
+  ctx.save(); ctx.beginPath(); ctx.rect(-200, -420, 400, 360); ctx.clip(); ctx.translate(-26, -34); docAs({ v: rem / 900 * SPEED * .5, step: 0, look: 0, sad: 0, open: 0, chew: 0, hot: 0 }, true); ctx.restore();
+  carGlass(); arm(-46, -70, 20, -90); carShell(); pan = 0;
+  if (T > 2.3 && T < 4.1) bubble('What a day.', -60, -262); else if (T >= 4.1 && mode !== 'over') bubble('Never trading again.', -60, -262);
   ctx.restore();
 }
-function hoseScene(T) {
-  const s = clamp(W / 560, .74, 1.12), wet = T > SPRAY, k = clamp((T - HOP) / .7, 0, 1), soak = ramp(T, SPRAY, END - .5);
-  pan = panAt(STOP); scenery(); roadway();
-  ctx.save(); ctx.translate(W / 2 + 14 * s, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
+function hoseScene(T, back = null) {
+  const near = clamp(W / 560, .74, 1.12), q = back ? ramp(back.t, 1.9, 3.3) : 0, s = lerp(near, carScale(), q), gone = back ? back.pan / s : 0;
+  const wet = T > SPRAY && !back, k = back ? 1 - clamp((back.t - .1) / .7, 0, 1) : clamp((T - HOP) / .7, 0, 1), soak = ramp(T, SPRAY, END - .5);
+  pan = panAt(STOP) + trip.off + (back ? back.pan : 0); scenery(); roadway();
+  ctx.save(); ctx.translate(lerp(W / 2 - 81 * near, W / 2 - 18 * s, q) + 95 * s, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.save(); ctx.translate(-gone, 0);
   ctx.save(); ctx.translate(-24, 0); coffeeShop(wet); ctx.restore();
   // Tap and reel on the wall
-  oval(124, -76, 24, 24); paint('#c9ced1'); if (T < REACH + .4) { ctx.lineWidth = 9; ctx.strokeStyle = '#2f7a4a'; oval(124, -76, 15, 15); ctx.stroke(); } oval(124, -76, 6, 6); paint('#d9402b', 3);
+  oval(124, -76, 24, 24); paint('#c9ced1'); if (T < REACH + .4 || back) { ctx.lineWidth = 9; ctx.strokeStyle = '#2f7a4a'; oval(124, -76, 15, 15); ctx.stroke(); } oval(124, -76, 6, 6); paint('#d9402b', 3);
+  if (soak > 0) { ctx.fillStyle = 'rgba(127,208,234,.75)'; oval(-90, 8, 60 + 125 * soak, 5 + 11 * soak); ctx.fill(); }
+  ctx.restore();
 
   ctx.fillStyle = 'rgba(30,20,15,.3)'; oval(-95, 0, 165, 10); ctx.fill();
-  if (soak > 0) { ctx.fillStyle = 'rgba(127,208,234,.75)'; oval(-90, 8, 60 + 125 * soak, 5 + 11 * soak); ctx.fill(); }
   ctx.save(); ctx.translate(-95, wet ? Math.sin(time * 31) * .8 : 0);
   rr(-88, -112, 26, 62, 9); paint('#f1e3cf');
-  if (k <= 0) { ctx.save(); ctx.beginPath(); ctx.rect(-200, -420, 400, 360); ctx.clip(); ctx.translate(-26, -34); docAs({ v: 0, look: 0, sad: 1, open: 0, chew: 0, hot: 0 }, true); ctx.restore(); }
-  carGlass(); carShell(); ctx.restore();
+  if (k <= 0) { ctx.save(); ctx.beginPath(); ctx.rect(-200, -420, 400, 360); ctx.clip(); ctx.translate(-26, -34); docAs({ v: 0, look: back ? .6 : 0, sad: back ? 0 : 1, open: 0, chew: 0, hot: 0 }, true); ctx.restore(); }
+  carGlass(); if (back && k <= 0) arm(-46, -70, 20, -90); carShell(); ctx.restore();
 
   // Suds, runoff, spray
   const aim = -118 + Math.sin(time * 1.5) * 30;
   if (wet) {
-    for (let i = 0; i < 9; i++) { const r = (7 + hash(i) * 9) * Math.min(1, (T - SPRAY) * 1.4) + Math.sin(time * 5 + i) * 1.3; oval(-172 + i * 14, -66 - hash(i + 9) * 11, r, r); paint('#fffdf6', 3); }
+    for (let i = 0; i < 9; i++) { const r = ((7 + hash(i) * 9) + Math.sin(time * 5 + i) * 1.3) * Math.min(1, (T - SPRAY) * 1.4); oval(-172 + i * 14, -66 - hash(i + 9) * 11, r, r); paint('#fffdf6', 3); }
     for (let i = 0; i < 8; i++) { const f = (time * .9 + hash(i)) % 1; oval(-165 + i * 20, -58 + f * 56, 4, 6); ctx.fillStyle = mix('#6b3d1e', '#7fd0ea', clamp((T - SPRAY) / 2 - hash(i) * .3, 0, 1)); ctx.fill(); }
   }
   // Doc: out of the seat, over the bonnet, down by the tap
   if (k > 0) {
     const dx = lerp(-121, 172, k), dy = lerp(-34, 6, k) - Math.sin(k * Math.PI) * 130;
     ctx.save(); ctx.translate(dx, dy); ctx.translate(0, -(ground + 12));
-    docAs({ x: 0, v: k < 1 ? SPEED * .5 : 0, step: 0, look: -1, sad: 0, open: k < 1 ? .7 : 0, chew: 0, hot: 0, shades: true }); ctx.restore();
+    docAs({ x: 0, v: k < 1 ? (back ? -1 : 1) * SPEED * .5 : 0, step: 0, look: -1, sad: 0, open: k < 1 ? .7 : 0, chew: 0, hot: 0, shades: true }); ctx.restore();
   }
   const reach = ramp(T, REACH, REACH + .4), pull = ramp(T, REACH + .4, SPRAY);
-  if (reach > 0) {
+  if (reach > 0 && !back) {
     const hx = lerp(lerp(150, 128, reach), 122, pull), hy = lerp(lerp(-62, -76, reach), -108, pull);
     if (pull > 0) {
       ctx.beginPath(); ctx.moveTo(124, -58); ctx.bezierCurveTo(112, 14, 78, 14, 92, -14); ctx.bezierCurveTo(100, -44, 146, -50, hx + 6, hy + 2);
@@ -1400,38 +1435,50 @@ function hoseScene(T) {
     if (reachK >= 1) for (let i = 0; i < 12; i++) { const f = (time * 2.1 + i / 12) % 1, a = -Math.PI / 2 + (hash(i) - .5) * 2.6; oval(ex + Math.cos(a) * 74 * f, ey + Math.sin(a) * 66 * f + 62 * f * f, 5 * (1 - f) + 2, 5 * (1 - f) + 2); paint('#bfe9f5', 2); }
   }
   if (T < REACH) bubble('Back so soon?', 24, -250);
-  if (T > SPRAY + .9 && T < END) bubble('That should do it.', 148, -226);
+  if (T > SPRAY + .9 && T <= END && !back) bubble('That should do it.', 148, -226);
+  if (back && back.t > .85 && back.t < 2.6) { bubble('Good as new!', -168, -262); for (const [x, y, d] of [[-215, -82, 0], [-5, -84, .4], [-75, -40, .8]]) { const g = Math.abs(Math.sin(back.t * 5 + d * 4)) * 13; ctx.beginPath(); ctx.moveTo(x - g, y); ctx.lineTo(x + g, y); ctx.moveTo(x, y - g); ctx.lineTo(x, y + g); ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.stroke(); } }
   ctx.restore(); pan = 0;
 }
 function endingScene() {
   if (race && race.on) { finaleScene(); return; }
   if (winT) {
-    homeScene(winT);
-    if (winT < .5) { ctx.globalAlpha = 1 - winT * 2; ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
+    if (race && race.s === 'finish' && winT < .55) whip(winT / .55, () => raceScene(race), () => homeScene(winT));
+    else { homeScene(winT); if (race && race.s !== 'finish') fadeBlack(1 - winT / .35); }
     return;
   }
   if (trip && trip.on) { tripScene(); return; }
-  const T = Math.min(endT, END);
-  T < CLOSE ? driveScene(T) : T < HOSE ? spillScene(T) : hoseScene(T);
-  const cutAway = Math.max(clamp(1 - (T - CUT) / .5, 0, 1), trip && trip.back > 0 ? clamp(trip.back / .35, 0, 1) : 0, clamp(1 - Math.abs(T - CLOSE) / .22, 0, 1), clamp(1 - Math.abs(T - HOSE) / .22, 0, 1));
-  if (cutAway > 0) { ctx.globalAlpha = cutAway; ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
+  const T = Math.min(endT, END), s = carScale(), sh = clamp(W / 560, .74, 1.12);
+  const outside = () => pushIn(ramp(T, 8.55, 9.3), W / 2 - 44 * s, ground + 44 - 150 * s, 3, () => driveScene(Math.min(T, CLOSE)));
+  const after = () => pushIn(1 - ramp(T, 13.2, 14), W / 2 - 107 * sh, ground + 44 - 150 * sh, 3, () => hoseScene(T));
+  if (T < 9) outside();
+  else if (T < 13.05) { spillScene(T); mixIn(1 - (T - 9) / .35, outside); }
+  else { after(); mixIn(1 - (T - 13.05) / .35, () => spillScene(T)); }
+  if (trip && trip.back > 0) fadeBlack(trip.back / .35);
 }
 
 /* ---------- The drive to the coffee shop: a trade, a call, a new AI, a shift, a bridge ---------- */
-const TRIP = 3.6, FACE = '"Bowlby One", "Cooper Black", Impact, sans-serif', PLAIN = 'Nunito, "Trebuchet MS", sans-serif';
+const TRIP = 3, FACE = '"Bowlby One", "Cooper Black", Impact, sans-serif', PLAIN = 'Nunito, "Trebuchet MS", sans-serif';
 const MILLION = 1e6, GAPS = [105, 150, 88, 170], DECKS = [66, 56, 48, 900], CAR = .44;
 const money = n => `${n < 0 ? '−' : '+'}$${Math.abs(Math.round(n / 1000) * 1000).toLocaleString('en-US')}`;
 function beginTrip() {
-  trip = { on: true, s: 'later', buy: 0, t: 0, pan: 0, held: false,
+  trip = { on: true, s: 'later', buy: 0, t: 0, pan: 0, v: CRUISE, off: 0, marks: [], here: false, up: 0, app: 'trade', appT: 0, held: false,
     pl: 0, ph: 0, hist: [], bought: false, hits: 0, good: 0, bad: 0, clock: 240, nope: 0, sold: 0, subbed: 0,
     gap: 0, front: 0, cam: 0, beam: 0, rot: 0, act: 'wait', at: 0, beams: [], tries: 1, misses: 0, bonus: 0, crossed: false };
   keys.left = keys.right = false;
 }
 function endTrip(done) {
   if (!trip || !trip.on) return;
-  trip.on = false; trip.held = false; trip.back = .35; trip.done = done;
+  trip.on = false; trip.held = false; trip.back = done ? 0 : .35; trip.done = done; trip.up = 0; trip.off = trip.pan - panAt(TRIP); if (!done) trip.marks = [];
 }
-function nextStop(s) { trip.s = s; trip.t = 0; trip.held = false; }
+function nextStop(s) {
+  const p = trip, app = { trade: 'trade', ring: 'call', model: 'model' }[s]; p.s = s; p.t = 0; p.held = p.here = false;
+  if (app) { p.app = app; p.appT = 0; }
+  // The next place waits just past the edge of the screen
+  if (s === 'store' || s === 'work') p.marks.push({ kind: s, at: p.pan + W / 2 + 420 * carScale() });
+  if (s === 'road') p.marks = [{ kind: 'sign', at: p.pan }];
+}
+const PHONE = ['trade', 'moon', 'crash', 'ring', 'duck', 'model'];
+const placeAt = kind => { const m = trip.marks.find(m => m.kind === kind); return m ? m.at : trip.pan; };
 const deckAt = i => { let x = 0; for (let k = 0; k <= i; k++) x += GAPS[k] + (k ? DECKS[k - 1] : 0); return x; };
 
 /* One button does everything: tap or hold anywhere, or the space bar */
@@ -1444,8 +1491,8 @@ function tripPress() {
     } else { p.bad++; p.nope = .4; p.pl = Math.max(0, p.pl - 100000); tone('square', 200, 120, .16, .07); }
   } else if (p.s === 'crash') { p.nope = .35; p.sold++; tone('square', 160, 110, .12, .07); }
   else if (p.s === 'model' && p.t > 1.3 && !p.subbed) { p.subbed = .001; sfx.gold(); }
-  else if (p.s === 'store' && p.t > 2.1 && !p.buy) buyPhones();
-  else if (p.s === 'bridge' && p.act === 'wait' && p.t > .5) { p.act = 'grow'; p.beam = 0; p.held = true; }
+  else if (p.s === 'store' && p.here && p.t > .3 && !p.buy) buyPhones();
+  else if (p.s === 'bridge' && p.act === 'wait' && p.t > 1.5) { p.act = 'grow'; p.beam = 0; p.held = true; }
 }
 function buyPhones() { trip.buy = .001; sfx.till(); tone('sine', 1320, 1320, .3, .12, .3); }
 function tripRelease() {
@@ -1458,7 +1505,10 @@ const quack = (d, k = 1) => { tone('sawtooth', 520 * k, 300 * k, .2, .16, d); to
 function stepTrip(dt) {
   const p = trip, was = p.t, at = s => was < s && p.t >= s;
   p.t += dt; p.nope = Math.max(0, p.nope - dt); p.hits = Math.max(0, p.hits - dt);
-  if (p.s !== 'work' && p.s !== 'bridge' && p.s !== 'store') p.pan += CRUISE * dt;
+  p.appT += dt; p.up = clamp(p.up + (PHONE.includes(p.s) ? dt : -dt) / .5, 0, 1);
+  if (p.s === 'store' || p.s === 'work') { if (!p.here) { p.here = roll(p, dt, placeAt(p.s)); p.t = 0; if (p.here) sfx.bell(); } }
+  else if (p.s === 'leave') { if (roll(p, dt, placeAt('work') + 331.6 * carScale() + 18)) nextStop('bridge'); }
+  else if (p.s !== 'bridge') roll(p, dt);
   if (p.s === 'later') { if (p.t > 2.3) { nextStop('ride'); sfx.engine(); } }
   else if (p.s === 'ride') { if (p.t > 5.2) nextStop('trade'); }
   else if (p.s === 'trade') {
@@ -1491,13 +1541,13 @@ function stepTrip(dt) {
     if (!p.subbed && p.t > 9) { p.subbed = .001; sfx.gold(); }
     if (p.subbed) { p.subbed += dt; if (p.subbed > 2.3) nextStop('store'); }
   } else if (p.s === 'store') {
-    if (at(1.8)) sfx.bell();
-    if (!p.buy && p.t > 9) buyPhones();
+    if (p.here && !p.buy && p.t > 7) buyPhones();
     if (p.buy) { p.buy += dt; if (p.buy > 9.2) nextStop('work'); }
   } else if (p.s === 'work') {
-    for (const s of [2, 2.4, 2.8, 3.2]) if (at(s)) tone('square', 700 - s * 130, 660 - s * 130, .12, .06);
-    if (p.t > 6.4) nextStop('bridge');
-  } else stepBridge(p, dt);
+    for (const s of [.4, .8, 1.2, 1.6]) if (at(s)) tone('square', 640 - s * 130, 600 - s * 130, .12, .06);
+    if (at(7.2)) { nextStop('leave'); sfx.engine(); }
+  } else if (p.s === 'road') { if (at(.05)) sfx.engine(); if (p.t > 1.3) endTrip(true); }
+  else if (p.s === 'bridge') stepBridge(p, dt);
 }
 function stepBridge(p, dt) {
   p.at += dt;
@@ -1525,7 +1575,7 @@ function stepBridge(p, dt) {
       p.at = 0; p.beam = p.rot = 0; p.tries = 1;
       if (p.gap === GAPS.length - 1) { p.act = 'home'; sfx.level(); } else { p.gap++; p.act = 'wait'; }
     }
-  } else if (p.act === 'home' && p.at > 2.4) endTrip(true);
+  } else if (p.act === 'home' && p.at > 3.2) nextStop('road');
   p.cam = lerp(p.cam, p.front, 1 - Math.exp(-7 * dt));
 }
 
@@ -1557,15 +1607,20 @@ function bars(x, y, n, k = 1) {
 }
 
 /* ---------- Doc's phone ---------- */
-function phone(p, bg, inside) {
-  pan = p.pan; scenery(); roadway(); pan = 0;
-  ctx.fillStyle = 'rgba(20,12,14,.45)'; ctx.fillRect(-20, -20, W + 40, H + 40);
+function phone(p) {
+  const up = ramp(p.up, 0, 1); if (up <= 0) return;
+  ctx.fillStyle = `rgba(20,12,14,${.45 * up})`; ctx.fillRect(-20, -20, W + 40, H + 40);
   const jig = p.s === 'crash' ? ramp(p.t, .3, 3) * (p.t < 3.6 ? 5 : 0) : p.s === 'duck' ? 3 : 0;
-  ctx.save(); ctx.translate(W / 2 + rand(-jig, jig), H * .54 + Math.sin(time * 2.4) * 4 + rand(-jig, jig)); ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.save(); ctx.translate(W / 2 + rand(-jig, jig), H * .54 + (1 - up) * (H * .5 + 280) + Math.sin(time * 2.4) * 4 + rand(-jig, jig)); ctx.lineJoin = ctx.lineCap = 'round';
   // Foreleg and hoof behind, then the phone
   ctx.beginPath(); ctx.moveTo(120, 640); ctx.lineTo(70, 190); ctx.lineWidth = 104; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 94; ctx.strokeStyle = '#9a8f8a'; ctx.stroke();
   rr(-142, -258, 284, 512, 34); paint('#23262b', 5);
-  ctx.save(); rr(-128, -240, 256, 476, 20); ctx.clip(); ctx.fillStyle = bg; ctx.fillRect(-130, -242, 260, 480); inside(); ctx.restore();
+  ctx.save(); rr(-128, -240, 256, 476, 20); ctx.clip();
+  const show = (app, dx) => { ctx.save(); ctx.translate(dx, 0); ctx.fillStyle = { trade: '#14181d', call: '#4a50b5', model: '#fff4d6' }[app]; ctx.fillRect(-130, -242, 260, 480); (app === 'trade' ? tradeScreen : app === 'call' ? callScreen : modelScreen)(p); ctx.restore(); };
+  // Swiping from the trade to the call
+  const slide = p.app === 'call' ? 1 - ramp(p.appT, 0, .35) : 0;
+  if (slide > 0) show('trade', (slide - 1) * 260);
+  show(p.app, slide * 260); ctx.restore();
   rr(-30, -251, 60, 8, 4); ctx.fillStyle = '#0c0e11'; ctx.fill();
   rr(114, 6, 46, 78, 21); paint('#43322e');
   ctx.restore();
@@ -1575,7 +1630,7 @@ function key(text, y, color, nudge = 0, ink = '#fff') {
   label(text, nudge, y + 2 + (trip.hits > .25 ? 4 : 0), 21, ink, FACE.replace('Impact', 'Impact'));
 }
 function tradeScreen(p) {
-  const crash = p.s === 'crash', moon = p.s === 'moon', dip = p.s === 'trade' && Math.sin(p.ph) < -.5, m = Math.floor(p.clock);
+  const crash = p.s === 'crash' || p.s === 'ring', moon = p.s === 'moon', dip = p.s === 'trade' && Math.sin(p.ph) < -.5, m = Math.floor(p.clock);
   label('SPY', -88, -196, 25, '#fff', PLAIN); label('options', -20, -196, 16, '#8d98a5', PLAIN);
   label(p.clock > 0 && !(crash && p.t > 3) ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m left` : 'Expired', 76, -196, 15, m < 60 ? '#ff7a66' : '#ffc928', PLAIN);
   const col = p.pl < 0 ? '#ff5b47' : '#5fd17a', size = p.pl < -MILLION ? 28 : 31;
@@ -1619,12 +1674,12 @@ function callScreen(p) {
     ctx.globalAlpha = 1; oval(0, 0, 58, 58); paint('#c8ccf5'); label('?', 0, 20, 58, '#3b3f8f', FACE);
   } else {
     const q = [.5, 1.05, 1.6].map(s => p.t - s), open = Math.max(0, ...q.map(d => d > 0 && d < .4 ? Math.sin(d / .4 * Math.PI) : 0));
-    label('Duck joined. Volume: 400%', 0, -164, 16, '#c8ccf5', PLAIN); duck(0, 20, 1.18 + open * .14, open);
+    label('Professir Plantlover joined', 0, -170, 16, '#fff', PLAIN); label('Volume: 400%', 0, -149, 14, '#c8ccf5', PLAIN); duck(0, 20, 1.18 + open * .14, open);
   }
   oval(0, 192, 26, 26); paint('#d9402b'); ctx.save(); ctx.translate(0, 194); ctx.rotate(2.36); ctx.beginPath(); ctx.arc(0, 6, 13, Math.PI * 1.1, Math.PI * 1.9); ctx.lineWidth = 7; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.restore();
 }
 function modelScreen(p) {
-  const drop = ramp(p.t, .1, .5);
+  const drop = ramp(p.appT, .4, .8);
   ctx.save(); ctx.translate(0, lerp(-120, 0, drop)); rr(-114, -222, 228, 54, 14); paint('#fff', 3); label('A new AI model just came out', 0, -189, 15, INK, PLAIN); ctx.restore();
   ctx.save(); ctx.translate(0, -70); ctx.rotate(time * .5); const g = 1 + Math.sin(time * 4) * .06; ctx.scale(g, g);
   for (let i = 0; i < 8; i++) { ctx.rotate(TAU / 8); rr(-7, -62, 14, 50, 7); paint(i % 2 ? '#ffc928' : '#ff8a5c', 3); } oval(0, 0, 19, 19); paint('#fff', 4); ctx.restore();
@@ -1652,24 +1707,6 @@ function blockbuster(sold) {
   if (!sold) headphones(141, -206, 1.12);
   rr(84, -148, 114, 30, 5); paint('#ffc928', 3.5); label(sold ? 'SOLD' : '$20,000', 141, -126, 20, INK, FACE);
 }
-function storeScene(p) {
-  const s = clamp(W / 420, 1, 1.18), come = 1 - ramp(p.t, 0, 1.7), b = p.buy;
-  pan = p.pan - come * 700; scenery(); roadway();
-  ctx.save(); ctx.translate(W / 2 + come * 700, ground + 48); ctx.scale(s * .93, s * .93); ctx.lineJoin = 'round'; blockbuster(b > 0); ctx.restore();
-  sideCar(W / 2 - 18 * s, ground + 44, s, { look: b > 7 ? -1 : .7, sad: b > 4 && b < 7 ? 1 : 0 }, pan, () => {
-    if (b) {
-      const f = ramp(b, 0, .8); if (f === 1) arm(8, -72, 48, -112);
-      headphones(lerp(150, 50, f), lerp(-196, -128, f) - Math.sin(f * Math.PI) * 60, lerp(1.05, .95, f), Math.sin(time * 3) * .06);
-      if (b > 1.1 && b < 3.4) bubble('I just like collecting them.', -36, -262);
-      else if (b > 3.6 && b < 7.1) bubble("I won't put them on, on account of\nthe German dungeon thing...", -26, -262);
-      else if (b > 7.3) bubble('...anyways...', -60, -262);
-    } else if (p.t > 1.9) bubble('Ooh, headphones.', -50, -262);
-  });
-  pan = 0;
-  if (b && b < 1.8) { ctx.globalAlpha = clamp((1.8 - b) * 3, 0, 1); shout('−$20,000', W / 2, H * .2 - b * 18, 46, '#ff5b47', 11); ctx.globalAlpha = 1; }
-  else if (!b && p.t > 2.1) shout('Tap to buy', W / 2, H * .19, 30 + Math.sin(time * 6) * 1.5);
-}
-
 /* ---------- Work ---------- */
 function fortress(x, y, k) {
   ctx.save(); ctx.translate(x, y); ctx.scale(k, k); ctx.lineJoin = 'round';
@@ -1682,23 +1719,60 @@ function fortress(x, y, k) {
   ctx.strokeStyle = '#6b7075'; ctx.lineWidth = 6; for (let i = -2; i < 3; i++) { ctx.beginPath(); ctx.moveTo(i * 21, 0); ctx.lineTo(i * 21, -96 - Math.sqrt(58 * 58 - (i * 21) ** 2)); ctx.stroke(); }
   ctx.restore();
 }
-function workScene(p) {
-  const s = clamp(W / 420, 1, 1.18), y = ground + 44, come = 1 - ramp(p.t, 0, 1.7);
-  pan = p.pan - come * 700; scenery(); roadway();
-  fortress(W / 2 + 18 + come * 700, ground + 6, s);
-  const n = p.t < 2 ? 4 : p.t < 2.4 ? 3 : p.t < 2.8 ? 2 : p.t < 3.2 ? 1 : 0, sad = p.t > 3.2 ? 1 : 0;
-  sideCar(W / 2 - 18 * s, y, s, { sad, look: sad ? 0 : .6 }, pan, () => {
-    const up = ramp(p.t, 3.3, 3.8); handset(lerp(34, 60, up), lerp(-116, -215, up) + (up === 1 ? Math.sin(time * 7) * 4 : 0));
-    if (p.t > 3.3 && p.t < 5.6) bubble('No signal?!', -96, -262);
+function coffeeSign() { rr(-5, -92, 9, 92, 2); paint('#6b4630', 3); rr(-67, -124, 134, 42, 7); paint('#5a3318'); label('COFFEE →', 0, -97, 18, CREAM, FACE); }
+function drawMarks(p) {
+  const s = carScale();
+  for (const m of p.marks) {
+    const x = W / 2 + m.at - pan; if (x < -760 * s || x > W + 760 * s) continue;
+    ctx.save(); ctx.lineJoin = 'round';
+    if (m.kind === 'store') { ctx.translate(x, ground + 48); ctx.scale(s * .93, s * .93); blockbuster(p.buy > 0); }
+    else if (m.kind === 'work') fortress(x + 18, ground + 6, s);
+    else { ctx.translate(x + 298 * s, ground + 44 - 4.5 * s); ctx.scale(s / CAR, s / CAR); coffeeSign(); }
+    ctx.restore();
+  }
+}
+function driveBy(p) {
+  const s = carScale(), y = ground + 44, x = W / 2 - 18 * s, b = p.buy, moving = p.v / CRUISE, at = s => p.s === s, work = at('work') && p.here ? p.t : -1;
+  pan = p.pan; scenery(); roadway(); drawMarks(p);
+  const jig = at('loud') ? Math.max(0, 1 - p.t / 2.4) * 4 : 0, none = work > 1.6 && work < 4.6;
+  const props = at('loud') ? { sad: 1, open: 1 } : at('store') && p.here ? { look: b > 7 ? -1 : .7, sad: b > 4 && b < 7 ? 1 : 0 } : none ? { sad: 1 } : { look: .6 };
+  sideCar(x + rand(-jig, jig), y + Math.sin(time * 23) * 1.6 * moving + rand(-jig, jig), s, props, pan, () => {
+    const up = at('ride') ? ramp(p.t, 3.3, 3.8) : p.up;
+    if (at('loud')) {
+      handset(66, -150, .3);
+      for (let i = 0; i < 3; i++) { const k = (time * 1.8 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(66, -150, 26 + k * 70, -1, 1); ctx.moveTo(66 + Math.cos(2.1) * (26 + k * 70), -150 + Math.sin(2.1) * (26 + k * 70)); ctx.arc(66, -150, 26 + k * 70, 2.1, 4.2); ctx.lineWidth = 6; ctx.strokeStyle = '#ffd84d'; ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    } else if (work >= 0) {
+      const lift = ramp(work, 1.7, 2.2) * (1 - ramp(work, 4.2, 4.6)), out = ramp(work, 0, .4) * (1 - ramp(work, 4.4, 4.8));
+      if (out > 0) handset(lerp(34, 60, lift), lerp(lerp(-60, -116, out), -215, lift) + (lift === 1 ? Math.sin(time * 7) * 4 : 0));
+      if (work > 1.7 && work < 4) bubble('No signal?!', -96, -262);
+    } else if (at('store') && b) {
+      const f = ramp(b, 0, .8), away = ramp(b, 8.6, 9.1);
+      if (away < 1) { if (f === 1) arm(8, -72, 48, lerp(-112, -84, away)); headphones(lerp(150, 50, f), lerp(-196, -128, f) - Math.sin(f * Math.PI) * 60 + away * 46, lerp(1.05, .95, f) * (1 - away * .8), Math.sin(time * 3) * .06); }
+      if (b > 1.1 && b < 3.4) bubble('I just like collecting them.', -36, -262);
+      else if (b > 3.6 && b < 7.1) bubble("I won't put them on, on account of\nthe German dungeon thing...", -26, -262);
+      else if (b > 7.3) bubble('...anyways...', -60, -262);
+    } else if (up > 0) handset(at('model') ? lerp(66, 34, ramp(p.t, 0, .4)) : 34, lerp(-60, at('model') ? lerp(-150, -124, ramp(p.t, 0, .4)) : -124, at('model') ? 1 : up));
+    if (at('ride') && p.t > .7 && p.t < 3.1) bubble('Wow that was weird', -40, -262); else if (at('ride') && p.t > 3.6) bubble('One quick trade...', -60, -262);
+    if (at('store') && !b && placeAt('store') - p.pan < 130) bubble('Ooh, headphones.', -50, -262);
   });
-  pan = 0;
-  if (p.t > 1.7) bars(Math.min(W / 2 + 18 + 150 * s, W - 58), ground - 215 * s, n, 1.1);
+  if (at('store') && b && b < 1.8) { ctx.globalAlpha = clamp((1.8 - b) * 3, 0, 1); shout('−$20,000', W / 2, H * .2 - b * 18, 46, '#ff5b47', 11); ctx.globalAlpha = 1; }
+  else if (at('store') && p.here && !b && p.t > .3) shout('Tap to buy', W / 2, H * .19, 30 + Math.sin(time * 6) * 1.5);
+  if (at('loud') && p.t > .25) { shout('OH GODDD', W / 2, H * .2, 50, '#ffd84d', 12); shout("it's soooo loud", W / 2, H * .2 + 42, 27); }
+  // The shift: a night goes by while the car waits outside
+  if (work > 4.6) { const n = ramp(work, 4.6, 5.3) * (1 - ramp(work, 6.4, 7.1)); if (n > 0) { ctx.globalAlpha = n * .68; ctx.fillStyle = '#0b1330'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = n; shout('One long shift later...', W / 2, H * .3, 28); ctx.globalAlpha = 1; } }
+  else if (work >= 0) bars(Math.min(W / 2 + 18 + 150 * s, W - 58), ground - 215 * s, work < .4 ? 4 : work < .8 ? 3 : work < 1.2 ? 2 : work < 1.6 ? 1 : 0, 1.1);
+  phone(p); pan = 0;
+  if (at('moon')) shout("I'M RICH!", W / 2, H * .13, 44, '#ffd84d');
+  if (at('duck')) [.5, 1.05, 1.6].forEach((t, i) => { if (p.t > t) { const pop = 1 + Math.max(0, .25 - (p.t - t)) * 2; ctx.save(); ctx.translate(W / 2 + [-132, -14, 122][i], H * .19 + (i === 1 ? -22 : 0)); ctx.rotate((i - 1) * .12); shout(i === 2 ? 'DOC!!!' : 'DOC', 0, 0, (i === 2 ? 40 : 42) * pop, '#ffd84d', 12); ctx.restore(); } });
 }
 
 /* ---------- The bridge ---------- */
 function bridgeScene(p) {
-  scenery();
-  const y = H * .62, sea = H - 96, k = 1, ox = W / 2 - 45 - p.cam;
+  pan = p.pan; scenery(); pan = 0;
+  const y = H * .62, sea = H - 96, ox = W / 2 - 45 - p.cam, s = carScale(), e = p.act === 'home' ? 1 - ramp(p.at, 2.1, 3.2) : ramp(p.t, .3, 1.6);
+  const z = (s / CAR) ** (1 - e), ax = ox + p.front - 166 * CAR - 4, ay = y + 2;
+  ctx.save(); ctx.translate(lerp(W / 2 - 18 * s, ax, e), lerp(ground + 44, ay, e)); ctx.scale(z, z); ctx.translate(-ax, -ay);
   ctx.fillStyle = '#3d8fb0'; ctx.fillRect(-20, sea, W + 40, H);
   ctx.strokeStyle = '#8fd0e6'; ctx.lineWidth = 4; ctx.lineCap = 'round';
   for (let i = 0; i < W / 60 + 2; i++) { const wx = ((i * 60 - p.cam * 1 + time * 14) % (W + 60) + W + 60) % (W + 60) - 30, wy = sea + 22 + (i % 3) * 22; ctx.beginPath(); ctx.moveTo(wx - 13, wy); ctx.quadraticCurveTo(wx, wy - 8, wx + 13, wy); ctx.stroke(); }
@@ -1708,17 +1782,20 @@ function bridgeScene(p) {
     ctx.fillStyle = '#8d9196'; ctx.fillRect(x + w - Math.min(14, w * .3), y + 12, Math.min(14, w * .3) - 2, H);
     ctx.beginPath(); ctx.rect(x - 4, y, w + 8, 14); paint(bank ? '#5c5a60' : '#c3c7ca');
   };
-  if (ox > -200) fortress(ox - 215, y + 2, .62);
+  if (ox > -200) fortress(ox - 215, y - 14, CAR);
   deck(ox - 1400, 1400, true);
   GAPS.forEach((_, i) => { const x = ox + deckAt(i), last = i === GAPS.length - 1; deck(x, DECKS[i], last);
-    if (last) { rr(x + 262, y - 92, 9, 92, 2); paint('#6b4630', 3); rr(x + 200, y - 124, 134, 42, 7); paint('#5a3318'); label('COFFEE →', x + 267, y - 97, 18, CREAM, FACE); } });
+    if (last) { ctx.save(); ctx.translate(x + 267, y); coffeeSign(); ctx.restore(); } });
   const plank = (x, len, a) => { if (len < 1) return; ctx.save(); ctx.translate(x, y + 5); ctx.rotate(a); rr(0, -5, len, 11, 3); paint('#c98a4b', 3.5); ctx.fillStyle = '#8a4b2d'; for (let d = 14; d < len - 4; d += 18) ctx.fillRect(d, -3, 2.5, 7); ctx.restore(); };
   for (const [x, len] of p.beams) plank(ox + x, len, 0);
   // After two misses, show how long it has to be
   if (p.act !== 'drive' && p.act !== 'home' && p.tries > 2) { const a = deckAt(p.gap) - p.front, b = a + Math.min(DECKS[p.gap], 90); rr(ox + p.front - 16, y - b, 10, b - a, 4); paint('#5fae5a', 3); }
   if (p.act !== 'drive' && p.act !== 'home') plank(ox + p.front, p.beam, -Math.PI / 2 * (1 - p.rot));
   const rolling = p.act === 'drive', happy = p.act === 'home';
-  sideCar(ox + p.front - 166 * CAR - 4, y + 2 + (rolling ? Math.sin(time * 40) * .8 : 0), CAR, { sad: p.act === 'fall' ? 1 : 0, look: happy ? 0 : .8, v: rolling ? 300 : 0 }, p.front / CAR, happy ? () => handset(60, -200) : null);
+  sideCar(ox + p.front - 166 * CAR - 4, y + 2 + (rolling ? Math.sin(time * 40) * .8 : 0), CAR, { sad: p.act === 'fall' ? 1 : 0, look: happy ? 0 : .8, v: rolling ? 300 : 0 }, p.front / CAR, happy && p.at < 2.3 ? () => handset(60, lerp(-60, -200, ramp(p.at, 0, .3) * (1 - ramp(p.at, 1.9, 2.3)))) : null);
+  ctx.restore();
+  if (happy && p.at > 2.1) return;
+  if (!happy && e < 1) return;
   if (happy) { const cx = ox + p.front - 80; bars(cx + 8, y - 178, Math.min(4, Math.floor(p.at * 5)), .8); if (p.at > .7) bubble('Signal! I need a coffee.', clamp(cx, 118, W - 118), y - 236); return; }
   const top = H * .2;
   shout(p.act === 'fall' ? 'Splash!' : p.hits > 0 ? 'Perfect!' : 'The bridge is out!', W / 2, top, 31, p.hits > 0 && p.act !== 'fall' ? '#ffd84d' : CREAM);
@@ -1727,44 +1804,21 @@ function bridgeScene(p) {
 }
 
 function tripScene() {
-  const p = trip, s = clamp(W / 420, 1, 1.18), y = ground + 44, x = W / 2 - 18 * s;
+  const p = trip;
   if (p.s === 'later') {
-    ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40);
-    ctx.globalAlpha = clamp(p.t * 3, 0, 1) * clamp((2.3 - p.t) * 4, 0, 1); shout('Later that day...', W / 2, H * .47, 36); ctx.globalAlpha = 1; return;
+    fadeBlack(1); ctx.globalAlpha = clamp(p.t * 3, 0, 1) * clamp((2.3 - p.t) * 4, 0, 1); shout('Later that day...', W / 2, H * .47, 36); ctx.globalAlpha = 1; return;
   }
-  if (p.s === 'ride') {
-    pan = p.pan; scenery(); roadway();
-    sideCar(x, y + Math.sin(time * 23) * 1.6, s, { look: .6 }, pan, () => { const up = ramp(p.t, 3.3, 3.8); if (up > 0) handset(34, lerp(-60, -124, up)); if (p.t > .5 && p.t < 3.1) bubble('Wow that was just as weird.', -40, -262); else if (p.t > 3.6) bubble('One quick trade...', -60, -262); }); pan = 0;
-  } else if (['trade', 'moon', 'crash'].includes(p.s)) {
-    phone(p, '#14181d', () => tradeScreen(p));
-    if (p.s === 'moon') shout("I'M RICH!", W / 2, H * .13, 44, '#ffd84d');
-  } else if (p.s === 'ring' || p.s === 'duck') {
-    phone(p, '#4a50b5', () => callScreen(p));
-    if (p.s === 'duck') [.5, 1.05, 1.6].forEach((t, i) => { if (p.t > t) { const pop = 1 + Math.max(0, .25 - (p.t - t)) * 2; ctx.save(); ctx.translate(W / 2 + [-132, -14, 122][i], H * .19 + (i === 1 ? -22 : 0)); ctx.rotate((i - 1) * .12); shout(i === 2 ? 'DOC!!!' : 'DOC', 0, 0, (i === 2 ? 40 : 42) * pop, '#ffd84d', 12); ctx.restore(); } });
-  } else if (p.s === 'loud') {
-    pan = p.pan; scenery(); roadway();
-    const jig = Math.max(0, 1 - p.t / 2.4) * 4;
-    sideCar(x + rand(-jig, jig), y + rand(-jig, jig), s, { sad: 1, open: 1, hot: 0 }, pan, () => {
-      handset(66, -150, .3);
-      for (let i = 0; i < 3; i++) { const k = (time * 1.8 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(66, -150, 26 + k * 70, -1, 1); ctx.moveTo(66 + Math.cos(2.1) * (26 + k * 70), -150 + Math.sin(2.1) * (26 + k * 70)); ctx.arc(66, -150, 26 + k * 70, 2.1, 4.2); ctx.lineWidth = 6; ctx.strokeStyle = '#ffd84d'; ctx.stroke(); }
-      ctx.globalAlpha = 1;
-    }); pan = 0;
-    if (p.t > .25) { shout('OH GODDD', W / 2, H * .2, 50, '#ffd84d', 12); shout("it's soooo loud", W / 2, H * .2 + 42, 27); }
-  } else if (p.s === 'model') phone(p, '#fff4d6', () => modelScreen(p));
-  else if (p.s === 'store') storeScene(p);
-  else if (p.s === 'work') workScene(p);
-  else bridgeScene(p);
-  const cut = Math.max(['ride', 'trade', 'loud', 'model', 'store', 'work', 'bridge'].includes(p.s) ? 1 - p.t / .25 : 0, p.s === 'store' ? (p.buy - 8.9) / .28 : 0, p.s === 'work' ? (p.t - 6.1) / .3 : 0, p.act === 'home' ? (p.at - 2.1) / .3 : 0);
-  if (cut > 0) { ctx.globalAlpha = clamp(cut, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
-  if (p.s === 'bridge' && p.t < 1.4) { ctx.globalAlpha = clamp((1.4 - p.t) * 4, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); shout('One long shift later...', W / 2, H * .45, 28); ctx.globalAlpha = 1; }
+  if (p.s === 'bridge') { bridgeScene(p); mixIn(1 - p.t / .3, () => driveBy(p)); }
+  else { driveBy(p); if (p.s === 'road') mixIn(1 - p.t / .3, () => bridgeScene(p)); }
+  if (p.s === 'ride') fadeBlack(1 - p.t / .6);
 }
 
 /* ---------- The finale: a red light, a very yellow car, and a race ---------- */
 const LEN = 15500, EYE = 30, SEG = 10, SEGS = 84, VMAX = 420, REACH_D = 5;
 const LANES = [-.66, 0, .66];
 function beginRace(from) {
-  sky = .8; level = 3.4; keys.left = keys.right = false;
-  race = { on: true, s: from, t: 0, go: false, pos: 0, x: -.33, v: 0, steer: 0, aim: null, boost: 0, hit: 0, crashes: 0, shoes: 0, tilt: 0, rpm: 0,
+  level = 3.4; if (from !== 'depart') sky = .8; keys.left = keys.right = false;
+  race = { on: true, s: from, t: from === 'light' ? 1.2 : 0, fade: from === 'light' ? .35 : 0, cam: { pan: 0, v: 0 }, stop: 0, surge: false, led: false, go: false, pos: 0, x: -.33, v: 0, steer: 0, aim: null, boost: 0, hit: 0, crashes: 0, shoes: 0,
     foe: { d: REACH_D + 4, x: .33, v: 0, lane: .33 }, cars: [], snacks: [], won: null, bonus: 0 };
   // Traffic never fills every lane, and always leaves room to swerve
   for (let d = 900, i = 0; d < LEN - 500; d += rand(230, 400) - Math.min(70, d / 200), i++) {
@@ -1781,10 +1835,14 @@ const bend = d => ramp(d, 500, 1300) * (1 - ramp(d, LEN - 1100, LEN - 300)) * (M
 
 function stepRace(dt) {
   const r = race, was = r.t, at = s => was < s && r.t >= s;
-  r.t += dt;
+  r.t += dt; r.fade = Math.max(0, r.fade - dt);
   if (r.s === 'depart') {
-    if (at(.1)) { sfx.level(); sfx.engine(); }
-    if (r.t > 2.6) { r.s = 'light'; r.t = 0; }
+    if (at(.1)) tone('sine', 240, 620, .3, .12);
+    if (at(.85)) sfx.level(); if (at(1.8)) sfx.engine();
+    if (r.t > 1.9) roll(r.cam, dt);
+    if (r.cam.pan > W / 2 + 330 * carScale()) { r.s = 'approach'; r.t = 0; r.stop = r.cam.pan + W / 2 + 480; }
+  } else if (r.s === 'approach') {
+    if (roll(r.cam, dt, r.stop)) { r.s = 'light'; r.t = 1.4; }
   } else if (r.s === 'light') {
     if (at(1.7)) for (let i = 0; i < 16; i++) { tone('sawtooth', 46 + i, 62 + i * 2, .22, .09, i * .1); tone('square', 34, 44, .2, .05, i * .1); }
     if (at(3.35)) tone('sine', 180, 900, .8, .1);
@@ -1800,8 +1858,8 @@ function stepRace(dt) {
     if (r.go) drive(r, dt);
   } else if (r.s === 'finish') {
     r.v = lerp(r.v, 150, 1 - Math.exp(-1.2 * dt)); r.pos += r.v * dt; r.x = lerp(r.x, -.4, 1 - Math.exp(-2 * dt)); r.steer = 0;
-    r.foe.d += r.v * dt; r.foe.d = lerp(r.foe.d, r.pos + (r.won ? REACH_D + 6 : 34), 1 - Math.exp(-2.2 * dt)); r.foe.x = lerp(r.foe.x, .42, 1 - Math.exp(-2 * dt));
-    if (r.t > 4) endRace();
+    r.foe.d += r.v * dt; r.foe.d = lerp(r.foe.d, r.pos + 34, 1 - Math.exp(-2.2 * dt)); r.foe.x = lerp(r.foe.x, .42, 1 - Math.exp(-2 * dt));
+    if (r.t > 3.8) endRace();
   }
 }
 function drive(r, dt) {
@@ -1821,10 +1879,18 @@ function drive(r, dt) {
   // The yellow car: quick, and never quite out of reach
   const gap = f.d - me;
   let pace = 409 + clamp(-gap * .14, -48, 58); if (f.d > LEN * .88) pace = 414;
-  f.v += clamp(pace - f.v, -200 * dt, 190 * dt); f.d += f.v * dt;
+  f.v += clamp(pace - f.v, -200 * dt, 190 * dt);
+  // Zek always has one more gear, and saves it for the very end
+  const eta = (LEN - me) / Math.max(150, r.v);
+  if (!r.surge && eta < (gap < -150 ? 1.7 : 1.1) && gap < 45) {
+    r.surge = true; r.led = gap < 0; if (Math.abs(f.x - r.x) < .75 && gap < -16) f.x = r.x > 0 ? -.6 : .6; f.lane = f.x < 0 ? -.66 : .66; if (Math.abs(f.lane - r.x) < .6) f.lane = r.x > 0 ? -.66 : .66;
+    tone('sawtooth', 90, 620, 1.5, .16); tone('square', 60, 400, 1.5, .06); sfx.gold();
+  }
+  if (r.surge) f.v = clamp((LEN + 45 - f.d) / Math.max(.06, eta), 430, 1600);
+  f.d += f.v * dt;
   const block = x => r.cars.some(c => !c.hit && c.d > f.d - 20 && c.d < f.d + 230 && Math.abs(c.x - x) < .5) || (Math.abs(gap) < 60 && Math.abs(r.x - x) < .5);
-  if (block(f.lane)) { const free = LANES.filter(x => !block(x)); if (free.length) f.lane = free.sort((a, b) => Math.abs(a - f.x) - Math.abs(b - f.x))[0]; }
-  f.x += clamp((f.lane - f.x) * 4, -1.5, 1.5) * dt;
+  if (!r.surge && block(f.lane)) { const free = LANES.filter(x => !block(x)); if (free.length) f.lane = free.sort((a, b) => Math.abs(a - f.x) - Math.abs(b - f.x))[0]; }
+  f.x += clamp((f.lane - f.x) * 4, -1.5, 1.5) * (r.surge ? 1.6 : 1) * dt;
 
   for (const c of r.cars) {
     c.d += c.v * dt; if (c.hit) { c.hit += dt; continue; }
@@ -1836,8 +1902,8 @@ function drive(r, dt) {
   if (Math.abs(gap) < 15 && Math.abs(f.x - r.x) < .56) { r.x += (r.x < f.x ? -1 : 1) * 1.6 * dt; if (Math.floor(r.t * 8) !== Math.floor((r.t - dt) * 8)) crunch(0, .3); }
 
   if (me >= LEN || f.d >= LEN) {
-    r.won = me >= f.d; r.s = 'finish'; r.t = 0; r.boost = r.hit = 0; r.cars = []; f.d = Math.max(f.d, me - 60); r.bonus = (r.won ? 1000 : 200); score += r.bonus; keys.left = keys.right = false;
-    if (r.won) [523, 659, 784, 1046, 1318].forEach((n, i) => tone('triangle', n, n, .24, .2, i * .1)); else sfx.off();
+    r.won = false; f.d = Math.max(f.d, me + 8); r.s = 'finish'; r.t = 0; r.boost = r.hit = 0; r.cars = []; r.bonus = r.led ? 1000 : 200; score += r.bonus; keys.left = keys.right = false;
+    sfx.off();
   }
 }
 
@@ -1865,7 +1931,7 @@ function photo(name, x, y, w, base) { const i = pics[name]; if (ready(i)) { cons
 // A film shot: fills a wide screen, and pans across the middle of a tall one
 function shot(name, fx, fy, zoom) {
   ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40);
-  const i = pics[name], fh = Math.min(H, W * 1.3), top = (H - fh) / 2; if (!ready(i)) return top;
+  const i = pics[name], fh = H, top = 0; if (!ready(i)) return top;
   const r = i.naturalWidth / i.naturalHeight, h = Math.max(fh, W / r) * zoom, w = h * r;
   ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, fh); ctx.clip(); ctx.drawImage(i, clamp(W / 2 - w * fx, W - w, 0), clamp(top + fh / 2 - h * fy, top + fh - h, top), w, h); ctx.restore();
   return top;
@@ -1896,64 +1962,61 @@ const snackStamp = () => stamp('snack', 130, 110, () => {
   ctx.beginPath(); ctx.moveTo(-40, -70); ctx.lineTo(-14, -72); ctx.quadraticCurveTo(-2, -50, 26, -46); ctx.quadraticCurveTo(46, -42, 44, -24); ctx.lineTo(-42, -24); ctx.closePath(); paint('#2f7fb8', 5); rr(-46, -28, 94, 13, 6); paint(CREAM); ctx.lineWidth = 5; ctx.strokeStyle = CREAM; for (const x of [-8, 3, 14]) { ctx.beginPath(); ctx.moveTo(x, -62 + (x + 8) * .6); ctx.lineTo(x + 8, -52 + (x + 8) * .5); ctx.stroke(); }
 });
 
-/* ---------- Doc drives off, clean ---------- */
-function departScene(T) {
-  const s = clamp(W / 420, 1, 1.18), away = Math.max(0, T - 1) ** 2 * 420; pan = 0;
-  scenery(); roadway();
-  ctx.save(); ctx.translate(W / 2 + 56 * s - 74 * s, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round'; coffeeShop(); ctx.restore();
-  sideCar(W / 2 - 40 * s + away, ground + 44, s, { look: .6, v: away ? 400 : 0 }, away / s, () => {
-    if (T < 1.5) { bubble('Good as new!', -112, -262); for (const [x, y, d] of [[-120, -82, 0], [90, -84, .4], [20, -40, .8]]) { const k = Math.abs(Math.sin(T * 5 + d * 4)) * 13; ctx.beginPath(); ctx.moveTo(x - k, y); ctx.lineTo(x + k, y); ctx.moveTo(x, y - k); ctx.lineTo(x, y + k); ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.stroke(); } }
-  });
-}
-/* ---------- The red light ---------- */
-const NEAR = 4.2, BEAUTY = 7.2, GREEN = 10;
-function lightScene(T) {
-  if (T >= BEAUTY && T < 9.3) {
-    const q = (T - BEAUTY) / 2.1, top = shot('hero', lerp(.34, .56, ramp(q, 0, 1)), .52, 1.02 + q * .06), size = Math.min(W * .082, 62);
-    ctx.globalAlpha = clamp((T - BEAUTY - .15) * 4, 0, 1); shout('The Embody of Cars', W / 2, top > 60 ? top - 22 : H * .15, size * (1 + Math.max(0, BEAUTY + .4 - T)), '#ffd52e', 11); ctx.globalAlpha = 1; return;
-  }
-  if (T >= NEAR && T < BEAUTY) {
-    const q = (T - NEAR) / 3, top = shot('zek', .53, .5, 1.01 + q * .07), tall = top > 60;
-    shout('Zek', tall ? W / 2 : W * .2, tall ? H - top + 62 : H * .9, tall ? 58 : 76, '#8be06a', 12);
-    if (T > 4.6) {
-      const z = (tall ? 1.7 : 1.75) * (1 + Math.max(0, 4.75 - T)), x = tall ? W / 2 : W * .815, y = tall ? top - 6 : H * .7;
-      ctx.save(); ctx.translate(x, y); ctx.scale(z, z);
-      if (tall) bubble("Don't get left behind!", 0, 0);
-      else { // tail towards his grin
-        ctx.font = '900 17px Nunito, "Trebuchet MS", sans-serif'; const w = ctx.measureText("Don't get left behind!").width + 28, tail = () => { ctx.beginPath(); ctx.moveTo(-w / 2 + 5, -34); ctx.lineTo(-w / 2 - 24, -8); ctx.lineTo(-w / 2 + 5, -16); ctx.closePath(); };
-        tail(); paint(CREAM); rr(-w / 2, -42, w, 38, 12); paint(CREAM); tail(); ctx.fillStyle = CREAM; ctx.fill();
-        ctx.textAlign = 'center'; ctx.fillStyle = INK; ctx.fillText("Don't get left behind!", 0, -16);
-      }
-      ctx.restore();
-    }
-    return;
-  }
-  scenery();
-  const hz = H * .44, cw = Math.min(W * 1.03, 900), k = cw / 900, s = clamp(W / 420 * .8, .8, .95), green = T > GREEN;
-  const zoom = T < NEAR && !calm ? ramp(T, 3.35, NEAR) : 0, hx = W * .5, hy = H * .945 - cw * .2; ctx.save();
+/* ---------- The red light: the same road, with the camera rising to fit two lanes ---------- */
+const NEAR = 4.2, BEAUTY = 7.1, GREEN = 10.1;
+function street(r, T) {
+  const g0 = ground, g1 = H * .5 - 4, D = W / 2 + 480, rem = r.s === 'approach' ? r.stop - r.cam.pan : 0, q = r.s === 'approach' ? ramp(D - rem, D * .1, D) : 1;
+  const cw = Math.min(W * 1.03, 900), k = cw / 900, s0 = carScale(), s1 = clamp(W / 420 * .8, .8, .95), s = lerp(s0, s1, q), green = T > GREEN, jump = green ? (T - GREEN) ** 2 * 900 : 0;
+  const zoom = r.s === 'light' && T < NEAR + .2 && !calm ? ramp(T, 3.35, NEAR) : 0, hx = W * .5, hy = H * .945 - cw * .2; ctx.save();
   if (zoom > 0) { const z = (H > W ? 7 : 5.6) ** zoom; ctx.translate(lerp(hx, W / 2, zoom), lerp(hy, H * .56, zoom)); ctx.scale(z, z); ctx.translate(-hx, -hy); }
-  hill(hz - 4, 14, 170, .8, '#93602f');
-  ctx.fillStyle = '#6f6a2c'; ctx.fillRect(-20, hz, W + 40, H);
-  ctx.fillStyle = '#4b494f'; ctx.fillRect(-20, H * .5, W + 40, H); ctx.fillStyle = INK; ctx.fillRect(-20, H * .5 - 3, W + 40, 5);
-  const come = 1 - ramp(T, 0, 1.4), jump = green ? (T - GREEN) ** 2 * 900 : 0;
-  ctx.fillStyle = CREAM; for (let i = -1; i < W / 110 + 2; i++) ctx.fillRect(i * 110, H * .66, 60, 7);
-  ctx.fillRect(Math.min(W * .5 + 190 * s, W - 34), H * .5 + 2, 12, H);
-  // The signal
-  const lx = Math.min(W * .5 + 205 * s, W - 34); rr(lx - 5, H * .2, 10, H * .3, 3); paint('#3a4048'); rr(lx - 25, H * .16, 50, 124, 12); paint('#23262b', 5);
-  [['#ff4433', !green], ['#ffc928', false], ['#5fe07a', green]].forEach(([c, on], i) => { const y = H * .16 + 24 + i * 38; if (on) glow(lx, y, 60, i ? '90,230,120' : '255,70,50', .8); oval(lx, y, 14, 14); paint(on ? c : '#454b52', 3); });
-  const idle = Math.sin(time * 30) * .7;
-  sideCar(W * .5 - 34 * s - come * (W * .5 + 240) + jump * .7, H * .6 + idle, s, { look: T > 2 ? .2 : .6, sad: T > 3.2 && T < 5 ? 1 : 0, open: T > 3.2 && T < 4.6 ? .8 : 0 }, -come * 900 + jump * .7, null);
-  const roll = 1 - ramp(T, 1.7, 3.3), rev = T > 9.4 && T < GREEN ? 1 : 0;
-  if (T > 1.6) {
-    const x = W * .5 - roll * (W * .5 + 460 * k) + jump, y = H * .945;
+  ground = lerp(g0, g1, q); pan = panAt(STOP) + (trip ? trip.off : 0) + r.cam.pan; scenery();
+  ctx.fillStyle = mix('#5c5a60', '#4b494f', q); ctx.fillRect(-20, ground + 4, W + 40, H); ctx.fillStyle = INK; ctx.fillRect(-20, ground + 2, W + 40, 4);
+  const dash = lerp(90, 110, q); ctx.fillStyle = CREAM; for (let i = -1; i < W / dash + 2; i++) ctx.fillRect(i * dash - pan % dash, lerp(g0 + 58, H * .66, q), lerp(48, 60, q), 6.5);
+  ctx.fillRect(Math.min(W * .5 + 190 * s1, W - 34) + rem, ground + 6, 12, H);
+  const lx = Math.min(W * .5 + 205 * s1, W - 34) + rem, dy = ground - g1; rr(lx - 5, H * .2 + dy, 10, H * .3, 3); paint('#3a4048'); rr(lx - 25, H * .16 + dy, 50, 124, 12); paint('#23262b', 5);
+  [['#ff4433', !green], ['#ffc928', false], ['#5fe07a', green]].forEach(([c, on], i) => { const y = H * .16 + dy + 24 + i * 38; if (on) glow(lx, y, 60, i ? '90,230,120' : '255,70,50', .8); oval(lx, y, 14, 14); paint(on ? c : '#454b52', 3); });
+  const idle = Math.sin(time * 30) * .7, wheels = pan + jump * .7;
+  sideCar(lerp(W / 2 - 18 * s0, W * .5 - 34 * s1, q) + jump * .7, lerp(g0 + 44, H * .6, q) + idle, s, { look: T > 2 ? .2 : .6, sad: T > 3.2 && T < 5 ? 1 : 0, open: T > 3.2 && T < 4.6 ? .8 : 0 }, wheels, null);
+  ground = g0; pan = 0;
+  if (r.s !== 'approach' && T > 1.6) {
+    const come = 1 - ramp(T, 1.7, 3.3), rev = T > 9.5 && T < GREEN ? 1 : 0, x = W * .5 - come * (W * .5 + 460 * k) + jump, y = H * .945;
     ctx.save(); ctx.translate(x, y); ctx.rotate(-rev * .008 - (jump ? .012 : 0)); photo('side', 0, idle * .5 + (rev ? Math.sin(time * 60) * 1.2 : 0), cw, .83); ctx.restore();
     if (rev || jump) for (let i = 0; i < 4; i++) { const q = (time * 3 + i / 4) % 1; ctx.globalAlpha = .4 * (1 - q); oval(x - 372 * k - q * 70, y - 44 * k - q * 16, 8 + q * 22, 6 + q * 17); ctx.fillStyle = '#d8d4d0'; ctx.fill(); } ctx.globalAlpha = 1;
   }
   ctx.restore();
-  if (T > GREEN + .3) { ctx.globalAlpha = clamp((T - GREEN - .4) / .28, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
+}
+function heroShot(T) {
+  const q = clamp((T - 6.9) / 2.6, 0, 1); shot('hero', lerp(.3, .58, ramp(q, 0, 1)), .52, 1.02 + q * .06);
+  shout('The Embody of Cars', W / 2, H * (H > W ? .2 : .15), Math.min(W * .082, 62), '#ffd52e', 11);
+}
+function zekShot(T) {
+  const q = clamp((T - 4.1) / 3.3, 0, 1), tall = H > W; shot('zek', .53, .5, 1.01 + q * .07);
+  shout('Zek', tall ? W / 2 : W * .2, H * (tall ? .965 : .9), tall ? 58 : 76, '#8be06a', 12);
+  if (T < 4.6) return;
+  // The tail points at his grin
+  const z = (tall ? 1.6 : 1.75) * (1 + Math.max(0, 4.75 - T)), say = "Don't get left behind!";
+  ctx.save(); ctx.translate(tall ? W / 2 : W * .815, tall ? H * .89 : H * .7); ctx.scale(z, z); ctx.font = `900 17px ${PLAIN}`;
+  const w = ctx.measureText(say).width + 28, tail = () => { ctx.beginPath(); if (tall) { ctx.moveTo(-6, -37); ctx.lineTo(4, -62); ctx.lineTo(18, -37); } else { ctx.moveTo(-w / 2 + 5, -34); ctx.lineTo(-w / 2 - 24, -8); ctx.lineTo(-w / 2 + 5, -16); } ctx.closePath(); };
+  tail(); paint(CREAM); rr(-w / 2, -42, w, 38, 12); paint(CREAM); tail(); ctx.fillStyle = CREAM; ctx.fill();
+  ctx.textAlign = 'center'; ctx.fillStyle = INK; ctx.fillText(say, 0, -16); ctx.restore();
+}
+function lightScene(T, r = race) {
+  const zek = () => zekShot(T), hero = () => heroShot(T), out = () => street(r, T);
+  if (T < 4.12 || T >= 9.5) out();
+  else if (T < 6.9) { zek(); mixIn(1 - (T - 4.12) / .25, () => street(r, Math.min(T, NEAR))); }
+  else if (T < 7.35) whip((T - 6.9) / .45, zek, hero);
+  else if (T < 9.05) hero();
+  else whip((T - 9.05) / .45, hero, out);
 }
 
 /* ---------- The road, seen from behind Doc ---------- */
+function jets(p, wide, high, size) {
+  for (const s of [-1, 1]) {
+    ctx.save(); ctx.translate(p.x + s * p.k * wide, p.y - p.k * high); ctx.scale(p.k * .0021 * size, p.k * .0021 * size);
+    for (const [m, c] of [[1, '#f2621f'], [.55, '#ffd84d']]) { const l = (52 + Math.sin(time * 40 + s) * 12) * m; ctx.beginPath(); ctx.moveTo(-17 * m, 0); ctx.quadraticCurveTo(-20 * m, l * .6, 0, l); ctx.quadraticCurveTo(20 * m, l * .6, 17 * m, 0); ctx.closePath(); paint(c, m === 1 ? 4 : 0); }
+    ctx.restore();
+  }
+}
 const road = Array.from({ length: SEGS + 1 }, () => ({ x: 0, y: 0, k: 0, c: 0 }));
 function raceScene(r) {
   scenery();
@@ -1981,10 +2044,10 @@ function raceScene(r) {
   for (const c of r.cars) if (c.d > r.pos - 20 && c.d < r.pos + 860) things.push([c.d, c.x + (c.hit ? c.side * c.hit * 1.6 : 0), p => { ctx.save(); ctx.translate(p.x, p.y - (c.hit ? Math.sin(Math.min(1, c.hit * 1.4) * Math.PI) * p.k * .5 : 0)); if (c.hit) ctx.rotate(c.side * c.hit * 5); press(trafficRear(c.c), 0, 0, p.k * .00235); ctx.restore(); }]);
   for (const s of r.snacks) if (!s.got && s.d > r.pos - 10 && s.d < r.pos + 860) things.push([s.d, s.x, p => press(snackStamp(), p.x, p.y - Math.abs(Math.sin(time * 5)) * p.k * .06, p.k * .0034)]);
   for (const [d, text] of [[170, 'START'], [LEN, 'FINISH']]) things.push([d, 0, p => { const w = p.k * 1.22, h = p.k * .95; for (const s of [-1, 1]) { rr(p.x + s * w - p.k * .03, p.y - h, p.k * .06, h, 2); paint('#8d9196', Math.min(4, p.k * .02)); } rr(p.x - w, p.y - h - p.k * .22, w * 2, p.k * .26, 3); paint('#d9402b', Math.min(5, p.k * .02)); label(text, p.x, p.y - h - p.k * .025, p.k * .19, CREAM, FACE); }]);
-  things.push([r.foe.d, r.foe.x, p => photo('rear', p.x, p.y + Math.sin(time * 43) * .8, p.k * .76, .93)]);
+  things.push([r.foe.d, r.foe.x, p => { if (r.surge) jets(p, .09, .13, 1.5); photo('rear', p.x, p.y + Math.sin(time * 43) * .8, p.k * .76, .93); }]);
   things.push([r.pos + REACH_D, r.x, p => {
     const jit = Math.sin(time * 38) * (r.v / VMAX) * 1.3 + (Math.abs(r.x) > 1.02 ? rand(-3, 3) : 0);
-    if (r.boost > 0) for (const s of [-1, 1]) { ctx.save(); ctx.translate(p.x + s * p.k * .13, p.y - p.k * .05); ctx.scale(p.k * .0021, p.k * .0021); for (const [m, c] of [[1, '#f2621f'], [.55, '#ffd84d']]) { const l = (52 + Math.sin(time * 40 + s) * 12) * m; ctx.beginPath(); ctx.moveTo(-17 * m, 0); ctx.quadraticCurveTo(-20 * m, l * .6, 0, l); ctx.quadraticCurveTo(20 * m, l * .6, 17 * m, 0); ctx.closePath(); paint(c, m === 1 ? 4 : 0); } ctx.restore(); }
+    if (r.boost > 0) jets(p, .13, .05, 1);
     ctx.save(); ctx.translate(p.x, p.y + jit); ctx.rotate(r.steer * .055 + (r.hit ? Math.sin(r.hit * 30) * .1 : 0)); press(docRear(r.boost > 0 || r.v > 380 ? 1 : 0), 0, 0, p.k * .00235); ctx.restore();
   }]);
   things.sort((a, b) => b[0] - a[0]);
@@ -2000,20 +2063,21 @@ function raceScene(r) {
     if (r.t < 1.8) { shout(r.t < .4 ? '' : r.t < 1.1 ? 'Ready' : 'Set', W / 2, H * .36, 58); }
     else if (r.t < 2.6) shout('GO!', W / 2, H * .36, 74, '#5fe07a', 12);
     if (r.t < 5.5) { shout(matchMedia('(pointer: coarse)').matches ? 'Slide your finger to steer' : 'Steer with the arrow keys or mouse', W / 2, by + 82, 16, CREAM, 7); shout('Grab shoes for a boost', W / 2, by + 106, 16, '#ffd84d', 7); }
+    else if (r.surge) shout('ZEK!!!', W / 2, H * .34, 50 + Math.sin(time * 30) * 3, '#8be06a', 12);
     else if (r.hit > 0) shout('Crunch!', W / 2, H * .34, 40, '#ff9a5c'); else if (r.boost > 1) shout('Shoe boost!', W / 2, H * .34, 40, '#ffd84d');
   } else {
-    if (r.won) for (let i = 0; i < 60; i++) { const q = (r.t * .4 + hash(i)) % 1; ctx.save(); ctx.translate(hash(i + 70) * W + Math.sin(time * 3 + i) * 14, q * H); ctx.rotate(time * 4 + i); ctx.fillStyle = ['#d9402b', '#ffc928', '#2f7fb8', '#5fae5a', CREAM][i % 5]; ctx.fillRect(-6, -4, 12, 8); ctx.restore(); }
-    shout(r.won ? 'DOC WINS!' : 'Left behind!', W / 2, H * .2, Math.min(56, W * .115), r.won ? '#ffd84d' : CREAM, 12);
-    if (r.t > .9) { const p = place(r.foe.d, r.foe.x); if (p) bubble(r.won ? '...respect, donkey.' : 'Told you!', clamp(p.x, 105, W - 105), p.y - p.k * .66); }
+    shout('Left behind!', W / 2, H * .2, Math.min(56, W * .115), CREAM, 12);
+    if (r.t > .9) { const p = place(r.foe.d, r.foe.x); if (p) bubble('Told you!', clamp(p.x, 105, W - 105), p.y - p.k * .66); }
   }
-  if (r.s === 'race' && r.t < .3) { ctx.globalAlpha = 1 - r.t / .3; ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
-  if (r.s === 'finish' && r.t > 3.7) { ctx.globalAlpha = clamp((r.t - 3.7) / .28, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
 }
 function finaleScene() {
   const r = race;
-  if (r.s === 'depart') { departScene(r.t); const cut = Math.max(1 - r.t / .25, (r.t - 2.3) / .28); if (cut > 0) { ctx.globalAlpha = clamp(cut, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; } }
-  else if (r.s === 'light') { lightScene(r.t); if (r.t < .3) { ctx.globalAlpha = 1 - r.t / .3; ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; } }
+  if (r.s === 'depart') hoseScene(END, { t: r.t, pan: r.cam.pan });
+  else if (r.s === 'approach') street(r, 0);
+  else if (r.s === 'light') lightScene(r.t);
+  else if (r.s === 'race' && r.t < .55) whip(r.t / .55, () => street(r, GREEN + .7), () => raceScene(r));
   else raceScene(r);
+  fadeBlack(r.fade / .35);
 }
 
 /* ---------- Title screen: Doctor Doc, straight from Colombia ---------- */
