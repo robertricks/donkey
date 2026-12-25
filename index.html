@@ -80,7 +80,7 @@
   }
   .btn.quiet { background: var(--cream); color: var(--ink); }
   .btn.cold { background: #2f7fb8; }
-  #coffee:empty { display: none; }
+  #coffee:empty, #day:empty { display: none; }
   .btn:hover { filter: brightness(1.07); }
   .btn:active { transform: translateY(5px); box-shadow: 0 1px 0 var(--ink); }
   button:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
@@ -183,6 +183,7 @@
   <div class="card">
     <div class="final" id="finalScore">0</div>
     <p class="stats" id="stats"></p>
+    <p class="stats" id="day"></p>
     <p class="stats" id="coffee"></p>
     <p id="record"></p>
   </div>
@@ -244,6 +245,7 @@ let mode = 'room';             // room | intro | title | play | turn | ending | 
 let phase = 'doc';             // doc: the friendly half | ai: what Doc becomes
 let turnT = 0, pausedFrom = 'play', phaseEaten = 0, dataEaten = 0, aiStart = 0;
 let order = null, iced = false; // the coffee order
+let trip = null;                // everything that happens on the way there
 let bal = null, winT = 0;       // the balancing act on the drive home
 let introT = 0, endT = 0, pan = 0;         // ending clock (0 = not in the ending), and scenery scroll
 let time = 0, nextSpawn = 0, lastLand = 0, lastX = 640, sinceGold = 0;
@@ -292,7 +294,7 @@ const TUNE = [0, null, 4, 7, null, 7, 9, 7, 5, null, 9, 12, null, 12, 9, 7, 4, n
 const BASS = [-24, -24, -19, -19, -24, -17, -17, -24];
 const pitch = n => 523.25 * Math.pow(2, n / 12);
 function music() {
-  if (!audio || !(mode === 'play' || mode === 'turn' || (mode === 'ending' && ((endT > CUT && endT < SLIP) || endT > HOP + .7)))) { beat = 0; return; }
+  if (!audio || !(mode === 'play' || mode === 'turn' || (mode === 'ending' && !(trip && trip.on && !['ride', 'trade', 'bridge'].includes(trip.s)) && ((endT > CUT && endT < SLIP) || endT > HOP + .7)))) { beat = 0; return; }
   const now = audio.currentTime;
   if (nextNote < now - .3) nextNote = now + .05;
   while (nextNote < now + .1) {
@@ -340,7 +342,7 @@ function show(id) { for (const s of ['boot', 'title', 'paused', 'orderUp', 'over
 function start() {
   wakeAudio();
   if (phase === 'ai' || endT) sky = 0;
-  endT = winT = 0; bal = order = null; iced = false;
+  endT = winT = 0; bal = order = trip = null; iced = false;
   setPhase('doc');
   shoes = []; bits = []; notes = [];
   score = eaten = dataEaten = phaseEaten = streak = 0; lives = LIVES; level = 1; sinceGold = 0; shake = 0;
@@ -353,7 +355,7 @@ function start() {
 }
 function pause() {
   if (!['play', 'turn', 'ending', 'intro'].includes(mode)) return;
-  pausedFrom = mode; $('skipBtn').hidden = true; mode = 'paused'; keys.left = keys.right = false;
+  pausedFrom = mode; $('skipBtn').hidden = true; mode = 'paused'; keys.left = keys.right = false; tripRelease();
   show('paused'); $('pauseBtn').hidden = true; $('resumeBtn').focus();
 }
 function resume() {
@@ -406,6 +408,7 @@ function startEnding() {
 function gameOver() {
   $('skipBtn').hidden = true;
   $('overTitle').textContent = winT ? 'Not a drop!' : 'Good as new!';
+  $('day').textContent = trip && trip.done ? `SPY: −$20,000,000. Bridge: +${trip.bonus}` : '';
   $('coffee').textContent = !bal ? '' : winT ? `$20 coffee, home safe: +${bal.bonus}` : `Held the $20 coffee ${count(Math.floor(bal.t), 'second')}: +${bal.bonus}`;
   mode = 'over'; overAt = performance.now(); donkey.sad = 1e9;
   keys.left = keys.right = false; target = null;
@@ -1041,9 +1044,12 @@ function stepEnding(dt) {
     return;
   }
   if (bal && bal.on) { stepBalance(dt); return; }
+  if (trip && trip.on) { stepTrip(dt); return; }
+  if (trip && trip.back > 0) trip.back -= dt;
   const was = endT, at = s => was < s && endT >= s;
   endT += dt;
   if (at(CUT)) { shoes = []; bits = []; notes = []; setPhase('doc'); sky = 0; level = 1; shake = 0; donkey.sad = donkey.hot = donkey.chew = donkey.open = 0; sfx.engine(); }
+  if (at(TRIP)) { beginTrip(); return; }
   if (at(STOP + .1)) sfx.bell();
   if (at(ORDER)) { order = { on: true, pick: null, t: 0 }; show('orderUp'); $('hotBtn').focus({ preventScroll: true }); }
   if (at(BAL)) { bal = { on: true, t: 0, a: 0, v: 0, next: 1.4, lean: 0, jolt: 0, side: 0, bonus: 0 }; keys.left = keys.right = false; }
@@ -1059,6 +1065,7 @@ function stepEnding(dt) {
 function skipEnding() {
   if (mode !== 'ending' || endT < .6) return;
   if (winT) { gameOver(); return; }
+  if (trip && trip.on) { endTrip(false); return; }   // skip to the coffee
   if (bal && bal.on) bal = null;
   if (order) order.on = false;
   shoes = []; bits = []; notes = []; setPhase('doc'); sky = 0; level = 1; endT = END; gameOver();
@@ -1197,7 +1204,7 @@ function driveScene(T) {
     if (T > 8.45) bubble('Mmm.', -60, -262);
   }
   ctx.restore(); pan = 0;
-  if (T > CUT + .4 && T < 4.9) { ctx.globalAlpha = clamp((4.9 - T) * 3, 0, 1) * clamp((T - CUT - .4) * 4, 0, 1); caption('Later that day...', H * .2, 34); ctx.globalAlpha = 1; }
+  if (T > CUT + .4 && T < TRIP) { ctx.globalAlpha = clamp((TRIP - T) * 4, 0, 1) * clamp((T - CUT - .4) * 4, 0, 1); caption('Later that day...', H * .2, 34); ctx.globalAlpha = 1; }
 }
 function caption(text, y, size) {
   ctx.font = `${size}px "Bowlby One", "Cooper Black", Impact, sans-serif`; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
@@ -1388,10 +1395,304 @@ function endingScene() {
     if (winT < .5) { ctx.globalAlpha = 1 - winT * 2; ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
     return;
   }
+  if (trip && trip.on) { tripScene(); return; }
   const T = Math.min(endT, END);
   T < CLOSE ? driveScene(T) : T < HOSE ? spillScene(T) : hoseScene(T);
-  const cutAway = Math.max(clamp(1 - (T - CUT) / .5, 0, 1), clamp(1 - Math.abs(T - CLOSE) / .22, 0, 1), clamp(1 - Math.abs(T - HOSE) / .22, 0, 1));
+  const cutAway = Math.max(clamp(1 - (T - CUT) / .5, 0, 1), trip && trip.back > 0 ? clamp(trip.back / .35, 0, 1) : 0, clamp(1 - Math.abs(T - CLOSE) / .22, 0, 1), clamp(1 - Math.abs(T - HOSE) / .22, 0, 1));
   if (cutAway > 0) { ctx.globalAlpha = cutAway; ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
+}
+
+/* ---------- The drive to the coffee shop: a trade, a call, a new AI, a shift, a bridge ---------- */
+const TRIP = 4.4, FACE = '"Bowlby One", "Cooper Black", Impact, sans-serif', PLAIN = 'Nunito, "Trebuchet MS", sans-serif';
+const MILLION = 1e6, GAPS = [105, 150, 88, 170], DECKS = [66, 56, 48, 900], CAR = .44;
+const money = n => `${n < 0 ? '−' : '+'}$${Math.abs(Math.round(n / 1000) * 1000).toLocaleString('en-US')}`;
+function beginTrip() {
+  trip = { on: true, s: 'ride', t: 0, pan: 0, held: false,
+    pl: 0, ph: 0, hist: [], bought: false, hits: 0, good: 0, bad: 0, clock: 240, nope: 0, sold: 0, subbed: 0,
+    gap: 0, front: 0, cam: 0, beam: 0, rot: 0, act: 'wait', at: 0, beams: [], tries: 1, misses: 0, bonus: 0, crossed: false };
+  keys.left = keys.right = false;
+}
+function endTrip(done) {
+  if (!trip || !trip.on) return;
+  trip.on = false; trip.held = false; trip.back = .35; trip.done = done;
+}
+function nextStop(s) { trip.s = s; trip.t = 0; trip.held = false; }
+const deckAt = i => { let x = 0; for (let k = 0; k <= i; k++) x += GAPS[k] + (k ? DECKS[k - 1] : 0); return x; };
+
+/* One button does everything: tap or hold anywhere, or the space bar */
+function tripPress() {
+  const p = trip;
+  if (p.s === 'trade') {
+    if (Math.sin(p.ph) < -.5) {
+      if (p.bought) return;
+      p.bought = true; p.good++; p.hits = .4; p.pl = Math.min(MILLION, p.pl + 200000); if (p.good <= 5) score += 40; sfx.till();
+    } else { p.bad++; p.nope = .4; p.pl = Math.max(0, p.pl - 100000); tone('square', 200, 120, .16, .07); }
+  } else if (p.s === 'crash') { p.nope = .35; p.sold++; tone('square', 160, 110, .12, .07); }
+  else if (p.s === 'model' && p.t > 1.3 && !p.subbed) { p.subbed = .001; sfx.gold(); }
+  else if (p.s === 'bridge' && p.act === 'wait' && p.t > .5) { p.act = 'grow'; p.beam = 0; p.held = true; }
+}
+function tripRelease() {
+  if (!trip || !trip.on) return;
+  trip.held = false;
+  if (trip.s === 'bridge' && trip.act === 'grow') { trip.act = 'tip'; trip.at = 0; tone('sine', 420, 160, .35, .1); }
+}
+const quack = (d, k = 1) => { tone('sawtooth', 520 * k, 300 * k, .2, .16, d); tone('square', 540 * k, 290 * k, .2, .07, d); };
+
+function stepTrip(dt) {
+  const p = trip, was = p.t, at = s => was < s && p.t >= s;
+  p.t += dt; p.nope = Math.max(0, p.nope - dt); p.hits = Math.max(0, p.hits - dt);
+  if (p.s !== 'work' && p.s !== 'bridge') p.pan += CRUISE * dt;
+  if (p.s === 'ride') { if (p.t > 2) nextStop('trade'); }
+  else if (p.s === 'trade') {
+    const w0 = Math.sin(p.ph); p.ph += dt * (3.4 + p.good * .32);
+    if (w0 < -.5 && Math.sin(p.ph) >= -.5) p.bought = false;
+    p.clock = Math.max(4, 240 - p.t * 14);
+    p.hist.push(p.pl / MILLION * 1.6 + Math.sin(p.ph) * .5 + Math.sin(p.ph * 5.3) * .07);
+    // The market is kind right up until it is not
+    if (p.pl >= MILLION || p.t > 16) { p.pl = MILLION; nextStop('moon'); [523, 659, 784, 1046].forEach((f, i) => tone('triangle', f, f, .2, .16, i * .09)); }
+  } else if (p.s === 'moon') {
+    p.hist.push(1.9 + Math.sin(p.t * 9) * .08);
+    if (p.t > 1.9) { nextStop('crash'); tone('sawtooth', 900, 60, 3, .1); }
+  } else if (p.s === 'crash') {
+    const k = ramp(p.t, .1, 3); p.pl = lerp(MILLION, -20 * MILLION, k * k);
+    p.hist.push(1.9 - k * 5.4 + (hash(Math.floor(p.t * 30)) - .5) * .3); p.clock = Math.max(0, p.clock - dt * 3);
+    if (at(3)) { sfx.fault(); if (!calm) shake = .45; }
+    if (p.t > 5) nextStop('ring');
+  } else if (p.s === 'ring') {
+    if (at(.2) || at(1.2)) { tone('sine', 660, 660, .3, .1); tone('sine', 880, 880, .3, .1, .3); }
+    if (p.t > 2.1) nextStop('duck');
+  } else if (p.s === 'duck') {
+    for (const [i, s] of [.5, 1.05, 1.6].entries()) if (at(s)) { quack(0, 1 + i * .12); quack(.16, 1.1 + i * .12); if (!calm) shake = .22 + i * .12; }
+    if (p.t > 3) nextStop('loud');
+  } else if (p.s === 'loud') {
+    if (at(.05) || at(.7) || at(1.35)) { quack(0, .9); quack(.2, 1); }
+    if (at(.3)) sfx.bray();
+    if (p.t > 3.1) nextStop('model');
+  } else if (p.s === 'model') {
+    if (at(.2)) sfx.bell();
+    if (!p.subbed && p.t > 9) { p.subbed = .001; sfx.gold(); }
+    if (p.subbed) { p.subbed += dt; if (p.subbed > 2.3) nextStop('work'); }
+  } else if (p.s === 'work') {
+    for (const s of [2, 2.4, 2.8, 3.2]) if (at(s)) tone('square', 700 - s * 130, 660 - s * 130, .12, .06);
+    if (p.t > 6.4) nextStop('bridge');
+  } else stepBridge(p, dt);
+}
+function stepBridge(p, dt) {
+  p.at += dt;
+  const near = deckAt(p.gap), wide = DECKS[p.gap], half = CAR * 330;
+  if (p.act === 'grow') {
+    p.beam = Math.min(300, p.beam + 185 * dt);
+    if (Math.floor(p.beam / 16) !== Math.floor((p.beam - 185 * dt) / 16)) tone('square', 220 + p.beam * 2, 220 + p.beam * 2, .04, .04);
+    if (p.beam >= 300) tripRelease();
+  } else if (p.act === 'tip') {
+    p.rot = clamp(p.at / .4, 0, 1) ** 2;
+    if (p.rot >= 1) {
+      p.at = 0;
+      if (p.front + p.beam >= near && p.front + p.beam <= near + wide) {
+        p.act = 'drive'; p.beams.push([p.front, p.beam]); sfx.miss(); crunch(0, .5); if (!calm) shake = .12;
+        if (p.tries === 1) { p.bonus += 100; score += 100; p.hits = 1; } else { p.bonus += 25; score += 25; }
+      } else { p.act = 'fall'; p.misses++; p.tries++; p.nope = 1.1; tone('sine', 500, 70, .8, .14); }
+    }
+  } else if (p.act === 'fall') {
+    p.rot = 1 + p.at * p.at * 2.4;
+    if (p.at > 1.05) { p.act = 'wait'; p.beam = p.rot = 0; }
+  } else if (p.act === 'drive') {
+    const goal = near + (p.gap === GAPS.length - 1 ? half + 60 : wide - 4);
+    p.front = Math.min(goal, p.front + 300 * dt);
+    if (p.front >= goal) {
+      p.at = 0; p.beam = p.rot = 0; p.tries = 1;
+      if (p.gap === GAPS.length - 1) { p.act = 'home'; sfx.level(); } else { p.gap++; p.act = 'wait'; }
+    }
+  } else if (p.act === 'home' && p.at > 2.4) endTrip(true);
+  p.cam = lerp(p.cam, p.front, 1 - Math.exp(-7 * dt));
+}
+
+function shout(text, x, y, size, color = CREAM, line = 9) {
+  ctx.font = `${size}px ${FACE}`; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+  ctx.lineWidth = line; ctx.strokeStyle = INK; ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+/* Doc's car from the side, with room for something in Doc's hoof */
+function sideCar(x, y, s, props, roll, extra) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.fillStyle = 'rgba(30,20,15,.3)'; oval(0, 0, 165, 10); ctx.fill();
+  rr(-88, -112, 26, 62, 9); paint('#f1e3cf');
+  ctx.save(); ctx.beginPath(); ctx.rect(-200, -420, 400, 360); ctx.clip(); ctx.translate(-26, -34);
+  docAs({ v: 0, step: 0, look: 0, sad: 0, open: 0, chew: 0, hot: 0, ...props }, true); ctx.restore();
+  carGlass(); arm(-46, -70, 20, -90); const keep = pan; pan = roll; carShell(); pan = keep;
+  if (extra) extra();
+  ctx.restore();
+}
+function handset(x, y, rot = .15) {
+  arm(8, -72, x - 2, y + 12);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); rr(-13, -22, 26, 44, 5); paint('#23262b', 3); ctx.fillStyle = '#9fe0ef'; ctx.fillRect(-9, -17, 18, 32); ctx.restore();
+}
+/* Signal strength, 0 to 4 bars */
+function bars(x, y, n, k = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(k, k); rr(-46, -46, 92, 62, 10); paint(CREAM);
+  for (let i = 0; i < 4; i++) { rr(-33 + i * 17, 2 - i * 10, 12, 6 + i * 10, 2); paint(i < n ? '#5fae5a' : '#d8cbb0', 2.5); }
+  if (n < 1) { ctx.beginPath(); ctx.moveTo(-32, -34); ctx.lineTo(32, 8); ctx.moveTo(32, -34); ctx.lineTo(-32, 8); ctx.lineWidth = 10; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 5; ctx.strokeStyle = '#d9402b'; ctx.stroke(); }
+  ctx.restore();
+}
+
+/* ---------- Doc's phone ---------- */
+function phone(p, bg, inside) {
+  pan = p.pan; scenery(); roadway(); pan = 0;
+  ctx.fillStyle = 'rgba(20,12,14,.45)'; ctx.fillRect(-20, -20, W + 40, H + 40);
+  const jig = p.s === 'crash' ? ramp(p.t, .3, 3) * (p.t < 3.6 ? 5 : 0) : p.s === 'duck' ? 3 : 0;
+  ctx.save(); ctx.translate(W / 2 + rand(-jig, jig), H * .54 + Math.sin(time * 2.4) * 4 + rand(-jig, jig)); ctx.lineJoin = ctx.lineCap = 'round';
+  // Foreleg and hoof behind, then the phone
+  ctx.beginPath(); ctx.moveTo(120, 640); ctx.lineTo(70, 190); ctx.lineWidth = 104; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 94; ctx.strokeStyle = '#9a8f8a'; ctx.stroke();
+  rr(-142, -258, 284, 512, 34); paint('#23262b', 5);
+  ctx.save(); rr(-128, -240, 256, 476, 20); ctx.clip(); ctx.fillStyle = bg; ctx.fillRect(-130, -242, 260, 480); inside(); ctx.restore();
+  rr(-30, -251, 60, 8, 4); ctx.fillStyle = '#0c0e11'; ctx.fill();
+  rr(114, 6, 46, 78, 21); paint('#43322e');
+  ctx.restore();
+}
+function key(text, y, color, nudge = 0, ink = '#fff') {
+  rr(-106 + nudge, y - 30, 212, 60, 14); paint(INK, 0); rr(-106 + nudge, y - 34 + (trip.hits > .25 ? 4 : 0), 212, 58, 14); paint(color);
+  label(text, nudge, y + 2 + (trip.hits > .25 ? 4 : 0), 21, ink, FACE.replace('Impact', 'Impact'));
+}
+function tradeScreen(p) {
+  const crash = p.s === 'crash', moon = p.s === 'moon', dip = p.s === 'trade' && Math.sin(p.ph) < -.5, m = Math.floor(p.clock);
+  label('SPY', -88, -196, 25, '#fff', PLAIN); label('options', -20, -196, 16, '#8d98a5', PLAIN);
+  label(p.clock > 0 && !(crash && p.t > 3) ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m left` : 'Expired', 76, -196, 15, m < 60 ? '#ff7a66' : '#ffc928', PLAIN);
+  const col = p.pl < 0 ? '#ff5b47' : '#5fd17a', size = p.pl < -MILLION ? 28 : 31;
+  label(money(p.pl), 0, -146, size, col, FACE);
+  label(crash && p.t > 1 ? 'On margin' : 'Profit', 0, -122, 15, crash && p.t > 1 ? '#ff7a66' : '#8d98a5', PLAIN);
+  // The chart
+  ctx.save(); ctx.beginPath(); ctx.rect(-128, -108, 256, 186); ctx.clip();
+  ctx.strokeStyle = '#2b323a'; ctx.lineWidth = 2; for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(-128, -92 + i * 42); ctx.lineTo(128, -92 + i * 42); ctx.stroke(); }
+  const n = 130, h = p.hist.slice(-n), yOf = v => Math.min(70, 46 - v * 62);
+  ctx.beginPath(); h.forEach((v, i) => { const x = 92 - (h.length - 1 - i) * 1.75; i ? ctx.lineTo(x, yOf(v)) : ctx.moveTo(x, yOf(v)); }); ctx.lineWidth = 5; ctx.strokeStyle = crash ? '#ff5b47' : '#5fd17a'; ctx.stroke();
+  if (h.length) { oval(92, yOf(h[h.length - 1]), dip ? 11 : 7, dip ? 11 : 7); paint(dip ? '#ffc928' : '#fff', 3); }
+  ctx.restore();
+  if (crash) {
+    key(p.nope ? 'Pending...' : 'SELL', 132, '#d9402b', p.nope ? Math.sin(p.nope * 60) * 6 : 0);
+    if (p.t > 3) { ctx.save(); ctx.rotate(-.12); shout('MARGIN CALL', 0, 10, 32, '#ff5b47', 10); ctx.restore(); }
+    else label(p.sold > 2 ? 'Order still pending' : 'Sell! Sell!', 0, 192, 16, '#ff7a66', PLAIN);
+  } else if (moon) { key('GENIUS', 132, '#ffc928', 0, INK); label('Up a million!', 0, 192, 17, '#5fd17a', PLAIN); }
+  else {
+    key('BUY THE DIP', 132, dip && !p.bought ? '#3d9a50' : '#4a525c', p.nope ? Math.sin(p.nope * 60) * 5 : 0);
+    label(p.nope ? 'Bought the top. Oof.' : p.hits ? 'Nice buy!' : 'Tap when the dot turns gold', 0, 192, 16, p.nope ? '#ff7a66' : p.hits ? '#5fd17a' : '#c9d2db', PLAIN);
+  }
+}
+function duck(x, y, k, open) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(k, k); ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-66, 92); ctx.quadraticCurveTo(-58, 40, 0, 38); ctx.quadraticCurveTo(58, 40, 66, 92); ctx.closePath(); paint('#ffc928');
+  oval(0, 0, 52, 50); paint('#ffd84d');
+  ctx.beginPath(); ctx.moveTo(-6, -48); ctx.quadraticCurveTo(-14, -72, 6, -72); ctx.moveTo(4, -48); ctx.quadraticCurveTo(6, -66, 22, -64); ctx.lineWidth = 6; ctx.strokeStyle = INK; ctx.stroke();
+  for (const s of [-1, 1]) { oval(s * 20, -12, 10, 12); paint('#fff', 3); oval(s * 20 + s * -2, -10, 4, 5); ctx.fillStyle = INK; ctx.fill(); }
+  if (open > .05) { ctx.beginPath(); ctx.ellipse(0, 18 + open * 9, 25, 5 + open * 19, 0, 0, Math.PI); ctx.closePath(); paint('#a2341f'); }
+  ctx.beginPath(); ctx.moveTo(-36, 16); ctx.quadraticCurveTo(0, -12, 36, 16); ctx.quadraticCurveTo(0, 26, -36, 16); ctx.closePath(); paint('#ff8a3c');
+  // Headset
+  ctx.beginPath(); ctx.arc(0, -4, 57, Math.PI * 1.08, Math.PI * 1.92); ctx.lineWidth = 11; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 5; ctx.strokeStyle = '#6b7280'; ctx.stroke();
+  for (const s of [-1, 1]) { rr(s * 55 - 10, -18, 20, 34, 8); paint('#3a4048'); }
+  ctx.restore();
+}
+function callScreen(p) {
+  label('Discord', 0, -196, 24, '#fff', FACE);
+  if (p.s === 'ring') {
+    label('Calling the group chat' + '.'.repeat(1 + Math.floor(p.t * 3) % 3), 0, -164, 16, '#c8ccf5', PLAIN);
+    for (let i = 0; i < 3; i++) { const k = (p.t * .9 + i / 3) % 1; ctx.globalAlpha = 1 - k; oval(0, 0, 60 + k * 70, 60 + k * 70); ctx.lineWidth = 5; ctx.strokeStyle = '#c8ccf5'; ctx.stroke(); }
+    ctx.globalAlpha = 1; oval(0, 0, 58, 58); paint('#c8ccf5'); label('?', 0, 20, 58, '#3b3f8f', FACE);
+  } else {
+    const q = [.5, 1.05, 1.6].map(s => p.t - s), open = Math.max(0, ...q.map(d => d > 0 && d < .4 ? Math.sin(d / .4 * Math.PI) : 0));
+    label('Duck joined. Volume: 400%', 0, -164, 16, '#c8ccf5', PLAIN); duck(0, 20, 1.18 + open * .14, open);
+  }
+  oval(0, 192, 26, 26); paint('#d9402b'); ctx.save(); ctx.translate(0, 194); ctx.rotate(2.36); ctx.beginPath(); ctx.arc(0, 6, 13, Math.PI * 1.1, Math.PI * 1.9); ctx.lineWidth = 7; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.restore();
+}
+function modelScreen(p) {
+  const drop = ramp(p.t, .1, .5);
+  ctx.save(); ctx.translate(0, lerp(-120, 0, drop)); rr(-114, -222, 228, 54, 14); paint('#fff', 3); label('A new AI model just came out', 0, -189, 15, INK, PLAIN); ctx.restore();
+  ctx.save(); ctx.translate(0, -70); ctx.rotate(time * .5); const g = 1 + Math.sin(time * 4) * .06; ctx.scale(g, g);
+  for (let i = 0; i < 8; i++) { ctx.rotate(TAU / 8); rr(-7, -62, 14, 50, 7); paint(i % 2 ? '#ffc928' : '#ff8a5c', 3); } oval(0, 0, 19, 19); paint('#fff', 4); ctx.restore();
+  label('Smarter than ever', 0, 36, 21, INK, FACE); label('Probably can trade SPY', 0, 62, 16, '#5b4a44', PLAIN);
+  key(p.subbed ? 'Subscribed!' : 'SUBSCRIBE', 126, p.subbed ? '#3d9a50' : '#2f7fb8');
+  label(p.subbed > .5 ? 'Balance: −$20,000,020' : p.subbed ? 'Payment approved. Somehow.' : 'Balance: −$20,000,000', 0, 188, 15, '#a92a19', PLAIN);
+}
+
+/* ---------- Work ---------- */
+function fortress(x, y, k) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(k, k); ctx.lineJoin = 'round';
+  for (const s of [-1, 1]) { rr(s * 150 - 42, -372, 84, 372, 3); paint('#8d9196'); for (let i = -1; i < 2; i++) { rr(s * 150 + i * 30 - 11, -392, 22, 26, 2); paint('#8d9196'); } rr(s * 150 - 5, -320, 10, 46, 2); paint('#2b2f33', 3); }
+  rr(-112, -300, 224, 300, 3); paint('#a4a8ac'); for (let i = -3; i < 4; i++) { rr(i * 32 - 11, -320, 22, 26, 2); paint('#a4a8ac'); }
+  ctx.strokeStyle = '#7d8186'; ctx.lineWidth = 3; for (const yy of [-230, -160, -90]) { ctx.beginPath(); ctx.moveTo(-108, yy); ctx.lineTo(108, yy); ctx.stroke(); }
+  ctx.fillStyle = '#7d8186'; for (const xx of [-80, -30, 30, 80]) for (const yy of [-262, -195]) { oval(xx, yy, 3.5, 3.5); ctx.fill(); }
+  rr(-62, -286, 124, 40, 4); paint('#2b2f33'); label('WORK', 0, -257, 27, '#ffc928', FACE);
+  ctx.beginPath(); ctx.moveTo(-58, 0); ctx.lineTo(-58, -96); ctx.arc(0, -96, 58, Math.PI, 0); ctx.lineTo(58, 0); ctx.closePath(); paint('#23262b');
+  ctx.strokeStyle = '#6b7075'; ctx.lineWidth = 6; for (let i = -2; i < 3; i++) { ctx.beginPath(); ctx.moveTo(i * 21, 0); ctx.lineTo(i * 21, -96 - Math.sqrt(58 * 58 - (i * 21) ** 2)); ctx.stroke(); }
+  ctx.restore();
+}
+function workScene(p) {
+  const s = clamp(W / 420, 1, 1.18), y = ground + 44, come = 1 - ramp(p.t, 0, 1.7);
+  pan = p.pan - come * 700; scenery(); roadway();
+  fortress(W / 2 + 18 + come * 700, ground + 6, s);
+  const n = p.t < 2 ? 4 : p.t < 2.4 ? 3 : p.t < 2.8 ? 2 : p.t < 3.2 ? 1 : 0, sad = p.t > 3.2 ? 1 : 0;
+  sideCar(W / 2 - 18 * s, y, s, { sad, look: sad ? 0 : .6 }, pan, () => {
+    const up = ramp(p.t, 3.3, 3.8); handset(lerp(34, 60, up), lerp(-116, -215, up) + (up === 1 ? Math.sin(time * 7) * 4 : 0));
+    if (p.t > 3.3 && p.t < 5.6) bubble('No signal?!', -96, -262);
+  });
+  pan = 0;
+  if (p.t > 1.7) bars(Math.min(W / 2 + 18 + 150 * s, W - 58), ground - 215 * s, n, 1.1);
+}
+
+/* ---------- The bridge ---------- */
+function bridgeScene(p) {
+  scenery();
+  const y = H * .62, sea = H - 96, k = 1, ox = W / 2 - 45 - p.cam;
+  ctx.fillStyle = '#3d8fb0'; ctx.fillRect(-20, sea, W + 40, H);
+  ctx.strokeStyle = '#8fd0e6'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  for (let i = 0; i < W / 60 + 2; i++) { const wx = ((i * 60 - p.cam * 1 + time * 14) % (W + 60) + W + 60) % (W + 60) - 30, wy = sea + 22 + (i % 3) * 22; ctx.beginPath(); ctx.moveTo(wx - 13, wy); ctx.quadraticCurveTo(wx, wy - 8, wx + 13, wy); ctx.stroke(); }
+  const deck = (x, w, bank) => {
+    if (x > W + 40 || x + w < -40) return;
+    ctx.beginPath(); ctx.rect(x, y, w, H - y + 30); paint('#a4a8ac');
+    ctx.fillStyle = '#8d9196'; ctx.fillRect(x + w - Math.min(14, w * .3), y + 12, Math.min(14, w * .3) - 2, H);
+    ctx.beginPath(); ctx.rect(x - 4, y, w + 8, 14); paint(bank ? '#5c5a60' : '#c3c7ca');
+  };
+  if (ox > -200) fortress(ox - 215, y + 2, .62);
+  deck(ox - 1400, 1400, true);
+  GAPS.forEach((_, i) => { const x = ox + deckAt(i), last = i === GAPS.length - 1; deck(x, DECKS[i], last);
+    if (last) { rr(x + 262, y - 92, 9, 92, 2); paint('#6b4630', 3); rr(x + 200, y - 124, 134, 42, 7); paint('#5a3318'); label('COFFEE →', x + 267, y - 97, 18, CREAM, FACE); } });
+  const plank = (x, len, a) => { if (len < 1) return; ctx.save(); ctx.translate(x, y + 5); ctx.rotate(a); rr(0, -5, len, 11, 3); paint('#c98a4b', 3.5); ctx.fillStyle = '#8a4b2d'; for (let d = 14; d < len - 4; d += 18) ctx.fillRect(d, -3, 2.5, 7); ctx.restore(); };
+  for (const [x, len] of p.beams) plank(ox + x, len, 0);
+  // After two misses, show how long it has to be
+  if (p.act !== 'drive' && p.act !== 'home' && p.tries > 2) { const a = deckAt(p.gap) - p.front, b = a + Math.min(DECKS[p.gap], 90); rr(ox + p.front - 16, y - b, 10, b - a, 4); paint('#5fae5a', 3); }
+  if (p.act !== 'drive' && p.act !== 'home') plank(ox + p.front, p.beam, -Math.PI / 2 * (1 - p.rot));
+  const rolling = p.act === 'drive', happy = p.act === 'home';
+  sideCar(ox + p.front - 166 * CAR - 4, y + 2 + (rolling ? Math.sin(time * 40) * .8 : 0), CAR, { sad: p.act === 'fall' ? 1 : 0, look: happy ? 0 : .8, v: rolling ? 300 : 0 }, p.front / CAR, happy ? () => handset(60, -200) : null);
+  if (happy) { const cx = ox + p.front - 80; bars(cx + 8, y - 178, Math.min(4, Math.floor(p.at * 5)), .8); if (p.at > .7) bubble('Signal! I need a coffee.', clamp(cx, 118, W - 118), y - 236); return; }
+  const top = H * .2;
+  shout(p.act === 'fall' ? 'Splash!' : p.hits > 0 ? 'Perfect!' : 'The bridge is out!', W / 2, top, 31, p.hits > 0 && p.act !== 'fall' ? '#ffd84d' : CREAM);
+  shout('Hold to build. Let go to drop it.', W / 2, top + 32, 16, CREAM, 7);
+  shout(`${Math.min(p.gap + 1, GAPS.length)} of ${GAPS.length}`, W / 2, top + 58, 16, CREAM, 7);
+}
+
+function tripScene() {
+  const p = trip, s = clamp(W / 420, 1, 1.18), y = ground + 44, x = W / 2 - 18 * s;
+  if (p.s === 'ride') {
+    pan = p.pan; scenery(); roadway();
+    sideCar(x, y + Math.sin(time * 23) * 1.6, s, { look: .6 }, pan, () => { const up = ramp(p.t, .3, .8); if (up > 0) handset(34, lerp(-60, -124, up)); if (p.t > .6) bubble('One quick trade...', -60, -262); }); pan = 0;
+  } else if (['trade', 'moon', 'crash'].includes(p.s)) {
+    phone(p, '#14181d', () => tradeScreen(p));
+    if (p.s === 'moon') shout("I'M RICH!", W / 2, H * .13, 44, '#ffd84d');
+  } else if (p.s === 'ring' || p.s === 'duck') {
+    phone(p, '#4a50b5', () => callScreen(p));
+    if (p.s === 'duck') [.5, 1.05, 1.6].forEach((t, i) => { if (p.t > t) { const pop = 1 + Math.max(0, .25 - (p.t - t)) * 2; ctx.save(); ctx.translate(W / 2 + [-132, -14, 122][i], H * .19 + (i === 1 ? -22 : 0)); ctx.rotate((i - 1) * .12); shout(i === 2 ? 'DOC!!!' : 'DOC', 0, 0, (i === 2 ? 40 : 42) * pop, '#ffd84d', 12); ctx.restore(); } });
+  } else if (p.s === 'loud') {
+    pan = p.pan; scenery(); roadway();
+    const jig = Math.max(0, 1 - p.t / 2.4) * 4;
+    sideCar(x + rand(-jig, jig), y + rand(-jig, jig), s, { sad: 1, open: 1, hot: 0 }, pan, () => {
+      handset(66, -150, .3);
+      for (let i = 0; i < 3; i++) { const k = (time * 1.8 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(66, -150, 26 + k * 70, -1, 1); ctx.moveTo(66 + Math.cos(2.1) * (26 + k * 70), -150 + Math.sin(2.1) * (26 + k * 70)); ctx.arc(66, -150, 26 + k * 70, 2.1, 4.2); ctx.lineWidth = 6; ctx.strokeStyle = '#ffd84d'; ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }); pan = 0;
+    if (p.t > .25) { shout('OH GODDD', W / 2, H * .2, 50, '#ffd84d', 12); shout("it's soooo loud", W / 2, H * .2 + 42, 27); }
+  } else if (p.s === 'model') phone(p, '#fff4d6', () => modelScreen(p));
+  else if (p.s === 'work') workScene(p);
+  else bridgeScene(p);
+  const cut = Math.max(['ride', 'trade', 'loud', 'model', 'work', 'bridge'].includes(p.s) ? 1 - p.t / .25 : 0, p.s === 'work' ? (p.t - 6.1) / .3 : 0, p.act === 'home' ? (p.at - 2.1) / .3 : 0);
+  if (cut > 0) { ctx.globalAlpha = clamp(cut, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
+  if (p.s === 'bridge' && p.t < 1.4) { ctx.globalAlpha = clamp((1.4 - p.t) * 4, 0, 1); ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); shout('One long shift later...', W / 2, H * .45, 28); ctx.globalAlpha = 1; }
 }
 
 /* ---------- The opening: Doc, alone, with one present ---------- */
@@ -1716,7 +2017,7 @@ addEventListener('keydown', e => {
     e.preventDefault();
     if (mode === 'title' || (mode === 'over' && performance.now() - overAt > 600)) start();
     else if (mode === 'paused') resume();
-    else if (mode === 'ending' && !(bal && bal.on) && !(order && order.on)) skipEnding();
+    else if (mode === 'ending') { if (trip && trip.on) tripPress(); }
     else if (mode === 'room') beginIntro();
     else if (mode === 'intro' && introT > .5) endIntro();
   }
@@ -1724,6 +2025,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => {
   if (LEFT.includes(e.code)) keys.left = false;
   if (RIGHT.includes(e.code)) keys.right = false;
+  if (e.code === 'Space' || e.code === 'Enter') tripRelease();
 });
 const aim = e => {
   if (mode === 'play') target = clamp(e.clientX / scale, lo, hi);
@@ -1732,10 +2034,10 @@ const aim = e => {
     bal.lean = e.pointerType === 'mouse' ? clamp(off / (W * .25), -1, 1) : e.buttons ? Math.sign(off) : 0;
   }
 };
-for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => { if (bal && e.pointerType !== 'mouse') bal.lean = 0; });
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => { tripRelease(); if (bal && e.pointerType !== 'mouse') bal.lean = 0; });
 $('hotBtn').onclick = () => takeOrder(false);
 $('coldBtn').onclick = () => takeOrder(true);
-canvas.addEventListener('pointerdown', e => { wakeAudio(); aim(e); });
+canvas.addEventListener('pointerdown', e => { wakeAudio(); aim(e); if (mode === 'ending' && trip && trip.on) { tripPress(); try { canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } } });
 canvas.addEventListener('pointermove', aim);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('blur', pause);
