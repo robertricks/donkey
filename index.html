@@ -79,6 +79,8 @@
     box-shadow: 0 6px 0 var(--ink);
   }
   .btn.quiet { background: var(--cream); color: var(--ink); }
+  .btn.cold { background: #2f7fb8; }
+  #coffee:empty { display: none; }
   .btn:hover { filter: brightness(1.07); }
   .btn:active { transform: translateY(5px); box-shadow: 0 1px 0 var(--ink); }
   button:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
@@ -168,11 +170,20 @@
   <div class="actions"><button id="resumeBtn" class="btn">Keep feeding Doc</button></div>
 </section>
 
+<section id="orderUp" class="screen" hidden>
+  <div class="card"><p>One small coffee: $20</p></div>
+  <div class="actions">
+    <button id="hotBtn" class="btn">Hot</button>
+    <button id="coldBtn" class="btn cold">Cold</button>
+  </div>
+</section>
+
 <section id="over" class="screen" aria-live="polite" hidden>
-  <h2>Good as new!</h2>
+  <h2 id="overTitle">Good as new!</h2>
   <div class="card">
     <div class="final" id="finalScore">0</div>
     <p class="stats" id="stats"></p>
+    <p class="stats" id="coffee"></p>
     <p id="record"></p>
   </div>
   <div class="actions">
@@ -232,6 +243,8 @@ let shoes = [], bits = [], notes = [];
 let mode = 'room';             // room | intro | title | play | turn | ending | paused | over
 let phase = 'doc';             // doc: the friendly half | ai: what Doc becomes
 let turnT = 0, pausedFrom = 'play', phaseEaten = 0, dataEaten = 0, aiStart = 0;
+let order = null, iced = false; // the coffee order
+let bal = null, winT = 0;       // the balancing act on the drive home
 let introT = 0, endT = 0, pan = 0;         // ending clock (0 = not in the ending), and scenery scroll
 let time = 0, nextSpawn = 0, lastLand = 0, lastX = 640, sinceGold = 0;
 let score = 0, eaten = 0, streak = 0, lives = LIVES, level = 1, sky = 0, shake = 0, overAt = 0;
@@ -303,6 +316,7 @@ function music() {
   }
 }
 const sfx = {
+  till() { crunch(0, .2); tone('sine', 1320, 1320, .12, .14, .05); tone('sine', 1760, 1760, .35, .14, .16); },
   engine() { for (let i = 0; i < 12; i++) tone('sawtooth', 74, 96, .22, .035, i * .2); tone('square', 392, 392, .14, .05, .9); tone('square', 392, 392, .2, .05, 1.1); },
   bell() { tone('sine', 1046, 1046, .4, .12); tone('sine', 784, 784, .6, .12, .22); },
   slip() { tone('sine', 980, 210, .45, .16); },
@@ -322,11 +336,11 @@ const sfx = {
 };
 
 /* ---------- Game flow ---------- */
-function show(id) { for (const s of ['boot', 'title', 'paused', 'over']) $(s).hidden = s !== id; }
+function show(id) { for (const s of ['boot', 'title', 'paused', 'orderUp', 'over']) $(s).hidden = s !== id; }
 function start() {
   wakeAudio();
   if (phase === 'ai' || endT) sky = 0;
-  endT = 0;
+  endT = winT = 0; bal = order = null; iced = false;
   setPhase('doc');
   shoes = []; bits = []; notes = [];
   score = eaten = dataEaten = phaseEaten = streak = 0; lives = LIVES; level = 1; sinceGold = 0; shake = 0;
@@ -345,7 +359,7 @@ function pause() {
 function resume() {
   if (mode !== 'paused') return;
   wakeAudio();
-  mode = pausedFrom; show(null); $('pauseBtn').hidden = mode !== 'play'; $('skipBtn').hidden = mode !== 'ending' && mode !== 'intro'; $('resumeBtn').blur();
+  mode = pausedFrom; show(mode === 'ending' && order && order.on && !order.pick ? 'orderUp' : null); $('pauseBtn').hidden = mode !== 'play'; $('skipBtn').hidden = mode !== 'ending' && mode !== 'intro'; $('resumeBtn').blur();
 }
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function setPhase(p) {
@@ -391,6 +405,8 @@ function startEnding() {
 }
 function gameOver() {
   $('skipBtn').hidden = true;
+  $('overTitle').textContent = winT ? 'Not a drop!' : 'Good as new!';
+  $('coffee').textContent = !bal ? '' : winT ? `$20 coffee, home safe: +${bal.bonus}` : `Held the $20 coffee ${count(Math.floor(bal.t), 'second')}: +${bal.bonus}`;
   mode = 'over'; overAt = performance.now(); donkey.sad = 1e9;
   keys.left = keys.right = false; target = null;
   const isRecord = score > best;
@@ -991,16 +1007,46 @@ function blackout() {
 }
 
 /* ---------- The ending: Doc goes for coffee ---------- */
+const DRIVE = 20, BAL = 10.42, ORDER = 7.5;
 const CUT = 2.2, STOP = 6.2, CLOSE = 9.2, SLIP = 10.5, DEAD = 12.4, HOSE = 13.4, HOP = 14.1, REACH = 14.9, SPRAY = 15.7, END = 19.5, CRUISE = 520;
 const ramp = (t, a, b) => { const k = clamp((t - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
 function panAt(T) { const u = Math.max(0, T - CUT); if (u < 2.6) return CRUISE * u; const w = Math.min(u - 2.6, 1.4); return CRUISE * (2.6 + w - w * w / 2.8); }
 const speedAt = T => clamp((STOP - T) / 1.4, 0, 1);
 
+function takeOrder(cold) {
+  if (mode !== 'ending' || !order || !order.on || order.pick) return;
+  iced = cold; order.pick = cold ? 'cold' : 'hot'; order.t = 0; show(null);
+  document.activeElement?.blur(); sfx.till();
+}
+function stepBalance(dt) {
+  const b = bal, hard = clamp(b.t / DRIVE, 0, 1), dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  b.t += dt; b.jolt = Math.max(0, b.jolt - dt);
+  if (dir) b.lean = 0;
+  const push = dir || b.lean;
+  if (b.t > 1) {
+    // Gravity pulls harder the further the marker is from the top, and the later it gets
+    b.v += (lerp(2.2, 6.2, hard) * b.a + push * lerp(5.2, 8.4, hard)) * dt;
+    if (b.t >= b.next) { b.v += pick([-1, 1]) * rand(.35, .6 + .45 * hard); b.next = b.t + rand(1, 1.8) - .4 * hard; b.jolt = .3; tone('sine', 95, 48, .14, .3); }
+  }
+  b.v *= Math.exp(-1.1 * dt); b.a += b.v * dt;
+  if (Math.abs(b.a) > .68 && Math.floor(b.t * 6) !== Math.floor((b.t - dt) * 6)) tone('square', 880, 880, .05, .04);
+  if (Math.abs(b.a) >= 1) { b.on = false; b.side = Math.sign(b.a); b.a = b.side; b.bonus = Math.floor(b.t) * 20; score += b.bonus; }
+  else if (b.t >= DRIVE) { b.on = false; b.side = 0; b.bonus = DRIVE * 20 + 500; score += b.bonus; winT = .001; sky = .8; level = 3.4; sfx.gold(); }
+}
 function stepEnding(dt) {
+  if (winT) { winT += dt; if (winT >= 5.5) gameOver(); return; }
+  if (order && order.on) {
+    order.t += dt;
+    if (order.pick && order.t > 1.5) order.on = false;
+    return;
+  }
+  if (bal && bal.on) { stepBalance(dt); return; }
   const was = endT, at = s => was < s && endT >= s;
   endT += dt;
   if (at(CUT)) { shoes = []; bits = []; notes = []; setPhase('doc'); sky = 0; level = 1; shake = 0; donkey.sad = donkey.hot = donkey.chew = donkey.open = 0; sfx.engine(); }
   if (at(STOP + .1)) sfx.bell();
+  if (at(ORDER)) { order = { on: true, pick: null, t: 0 }; show('orderUp'); $('hotBtn').focus({ preventScroll: true }); }
+  if (at(BAL)) { bal = { on: true, t: 0, a: 0, v: 0, next: 1.4, lean: 0, jolt: 0, side: 0, bonus: 0 }; keys.left = keys.right = false; }
   if (at(8.4)) sfx.level();
   if (at(SLIP)) sfx.slip();
   if (at(SLIP + .35)) sfx.pour();
@@ -1012,6 +1058,9 @@ function stepEnding(dt) {
 }
 function skipEnding() {
   if (mode !== 'ending' || endT < .6) return;
+  if (winT) { gameOver(); return; }
+  if (bal && bal.on) bal = null;
+  if (order) order.on = false;
   shoes = []; bits = []; notes = []; setPhase('doc'); sky = 0; level = 1; endT = END; gameOver();
 }
 
@@ -1025,6 +1074,15 @@ function bubble(text, x, y) {
 }
 function cup(x, y, rot, size, lid = true) {
   ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(size, size); ctx.lineJoin = 'round';
+  if (iced) {
+    const full = lid ? -14 : 14;
+    if (lid) { ctx.beginPath(); ctx.moveTo(4, -30); ctx.lineTo(13, -58); ctx.lineWidth = 9; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 4; ctx.strokeStyle = '#ff8a5c'; ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(-20, -26); ctx.lineTo(20, -26); ctx.lineTo(14, 30); ctx.lineTo(-14, 30); ctx.closePath(); paint('#dff3f8');
+    ctx.beginPath(); ctx.moveTo(-18 + (full + 26) * .1, full); ctx.lineTo(18 - (full + 26) * .1, full); ctx.lineTo(12.5, 28); ctx.lineTo(-12.5, 28); ctx.closePath(); ctx.fillStyle = '#8a5a34'; ctx.fill();
+    if (lid) for (const [ix, iy, a] of [[-8, -9, .3], [6, -7, -.4], [-2, 4, .7]]) { ctx.save(); ctx.translate(ix, iy); ctx.rotate(a); rr(-5, -5, 10, 10, 2); paint('#f3fcff', 2); ctx.restore(); }
+    if (lid) { rr(-23, -33, 46, 9, 4); paint('#f3fcff'); }
+    ctx.restore(); return;
+  }
   if (!lid) { oval(0, -26, 20, 6); paint('#5a3318'); }
   ctx.beginPath(); ctx.moveTo(-20, -26); ctx.lineTo(20, -26); ctx.lineTo(14, 30); ctx.lineTo(-14, 30); ctx.closePath(); paint('#fffaf0');
   ctx.beginPath(); ctx.moveTo(-18.5, -12); ctx.lineTo(18.5, -12); ctx.lineTo(15.5, 16); ctx.lineTo(-15.5, 16); ctx.closePath(); paint('#b9814a', 3);
@@ -1033,6 +1091,7 @@ function cup(x, y, rot, size, lid = true) {
   ctx.restore();
 }
 function steam(x, y, a = .8) {
+  if (iced) return;
   ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.strokeStyle = `rgba(255,255,255,${a})`;
   for (const i of [-1, 1]) { const w = Math.sin(time * 4 + i) * 5; ctx.beginPath(); ctx.moveTo(x + i * 8, y); ctx.bezierCurveTo(x + i * 8 + w, y - 10, x + i * 8 - w, y - 20, x + i * 8 + w, y - 32); ctx.stroke(); }
 }
@@ -1103,13 +1162,13 @@ function carShell() {
 function driveScene(T) {
   const v = speedAt(T), s = clamp(W / 420, 1, 1.18), road = ground + 44, x = W / 2 - 18 * s;
   pan = panAt(T);
-  donkey.v = v * SPEED * .75; donkey.step = T * 8; donkey.look = T < STOP ? .5 : T < 8.4 ? 1 : 0;
+  donkey.sad = order && order.on && order.pick && order.t < .8 ? .1 : 0; donkey.v = v * SPEED * .75; donkey.step = T * 8; donkey.look = T < STOP ? .5 : T < 8.4 ? 1 : 0;
   scenery();
   roadway();
 
   ctx.save(); ctx.translate(x, road); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
   const gap = (panAt(STOP) - pan) / s;
-  if (gap < W / s + 260) { ctx.save(); ctx.translate(gap + 74, 0); coffeeShop(); ctx.restore(); }
+  if (gap < W / s + 260) { ctx.save(); ctx.translate(gap + 74, 0); coffeeShop(); rr(102, -96, 60, 48, 4); paint('#2f3a3a', 3.5); label('SMALL', 132, -78, 13, CREAM); label('$20', 132, -56, 20, '#ffe27a'); ctx.restore(); }
 
   ctx.fillStyle = 'rgba(30,20,15,.3)'; oval(0, 0, 165, 10); ctx.fill();
   if (v > .1) { ctx.fillStyle = 'rgba(255,255,255,.55)'; for (let i = 0; i < 3; i++) { const k = (T * 2.4 + i / 3) % 1; oval(-166 - k * 60, -24 - k * 14, 5 + k * 11, 5 + k * 9); ctx.fill(); } }
@@ -1125,8 +1184,16 @@ function driveScene(T) {
 
   if (T > STOP) {
     const cx = lerp(116, 26, k), cy = lerp(-140, -126, k) - Math.sin(k * Math.PI) * 14;
-    if (T > 7.2) { if (held) arm(8, -72, cx - 4, cy + 14); cup(cx, cy, 0, .8); steam(cx, cy - 32); }
-    if (T > 6.5 && T < 7.6) bubble('One coffee, please!', -92, -262);
+    if (T > ORDER && !(order && order.on && !(order.pick && order.t > 1.1))) { if (held) arm(8, -72, cx - 4, cy + 14); cup(cx, cy, 0, .8); steam(cx, cy - 32); }
+    if (T > 6.4 && T < ORDER) bubble('Small coffee, please!', -90, -262);
+    if (order && order.on) {
+      if (!order.pick) bubble("That's $20. Hot or cold?", 112, -210);
+      else {
+        bubble(order.t < .8 ? '$20?!' : `${iced ? 'Cold' : 'Hot'}, please.`, -74, -262);
+        const p = ramp(order.t, .8, 1.35), mx = lerp(10, 112, p), my = lerp(-96, -132, p);
+        if (p < 1) { arm(-6, -72, mx - 14, my + 4); ctx.save(); ctx.translate(mx, my); ctx.rotate(-.15); rr(-19, -10, 38, 20, 2); paint('#8fc98a', 3); label('$20', 0, 5, 14, '#24562c', 'Nunito, "Trebuchet MS", sans-serif'); ctx.restore(); }
+      }
+    }
     if (T > 8.45) bubble('Mmm.', -60, -262);
   }
   ctx.restore(); pan = 0;
@@ -1147,16 +1214,27 @@ function consoleScreen(T, cx, sy) {
     ctx.fillStyle = '#cfe8c4'; ctx.fillRect(cx - 150, sy - 62, 300, 124);
     ctx.lineWidth = 15; ctx.strokeStyle = '#fffaf0'; ctx.beginPath(); ctx.moveTo(cx - 140, sy + 34); ctx.lineTo(cx - 30, sy + 12); ctx.lineTo(cx + 10, sy - 70); ctx.moveTo(cx - 30, sy + 12); ctx.lineTo(cx + 140, sy + 30); ctx.stroke();
     ctx.lineWidth = 6; ctx.strokeStyle = '#2f7fb8'; ctx.beginPath(); ctx.moveTo(cx - 140, sy + 34); ctx.lineTo(cx - 30, sy + 12); ctx.stroke();
-    oval(cx - 30, sy + 12, 9, 9); paint('#d9402b', 3); label('COFFEE', cx - 62, sy - 14, 14, INK, 'Nunito, "Trebuchet MS", sans-serif');
-    label('Home 5 min', cx + 62, sy - 34, 15, INK, 'Nunito, "Trebuchet MS", sans-serif');
+    { const p = bal ? clamp(bal.t / DRIVE, 0, 1) : 0; ctx.lineWidth = 6; ctx.strokeStyle = '#2f7fb8'; ctx.beginPath(); ctx.moveTo(cx - 30, sy + 12); ctx.lineTo(cx - 30 + 118 * p, sy + 12 + 12 * p); ctx.stroke(); rr(cx + 80, sy + 12, 20, 16, 2); paint('#ffc928', 3); oval(cx - 30 + 118 * p, sy + 12 + 12 * p, 9, 9); paint('#d9402b', 3); }
+    label('COFFEE', cx - 62, sy - 14, 14, INK, 'Nunito, "Trebuchet MS", sans-serif');
+    label(`Home ${Math.max(1, Math.ceil(5 - 5 * (bal ? bal.t / DRIVE : 0)))} min`, cx + 62, sy - 34, 15, INK, 'Nunito, "Trebuchet MS", sans-serif');
     if (bad) for (let i = 0; i < 7; i++) { ctx.fillStyle = i % 2 ? 'rgba(16,21,26,.85)' : 'rgba(255,80,64,.7)'; ctx.fillRect(cx - 150, sy - 62 + hash(tick + i * 5) * 120, 300, 3 + hash(i + tick) * 13); }
   } else label(':(', cx, sy + 13, 40, '#54646d');
   ctx.restore();
 }
 function spillScene(T) {
   const cx = W / 2, sy = H * .76, top = H * .55, slipped = T > SLIP;
-  // Through the windscreen: still parked, still sunny
   scenery();
+  // The road ahead
+  const hz = H * .45, go = bal ? bal.t : 0, bump = bal && bal.on ? Math.sin(bal.jolt * 40) * bal.jolt * 14 : 0;
+  ctx.fillStyle = '#74a050'; ctx.fillRect(-20, hz, W + 40, H * .2);
+  ctx.beginPath(); ctx.moveTo(cx - 10, hz); ctx.lineTo(cx + 10, hz); ctx.lineTo(cx + 250, top + 40); ctx.lineTo(cx - 250, top + 40); ctx.closePath(); ctx.fillStyle = '#5c5a60'; ctx.fill();
+  for (let i = 0; i < 5; i++) {
+    const z = (go * .9 + i / 5) % 1, z2 = z * z, y = hz + z2 * H * .13;
+    ctx.fillStyle = CREAM; ctx.fillRect(cx - 1 - z2 * 5, y, 2 + z2 * 10, 2 + z2 * 14);
+    const side = i % 2 ? 1 : -1, tx = cx + side * (40 + z2 * 400), k = .12 + z2 * .9;
+    ctx.save(); ctx.translate(tx, y); ctx.scale(k, k); rr(-9, -40, 18, 44, 3); paint('#6b4630'); oval(0, -78, 44, 50); paint('#558a3e'); ctx.restore();
+  }
+  ctx.save(); ctx.translate(0, bump);
   ctx.beginPath(); ctx.moveTo(cx - 420, top + 30); ctx.quadraticCurveTo(cx, top - 96, cx + 420, top + 30); ctx.closePath(); paint('#d9402b');
   ctx.beginPath(); ctx.moveTo(-20, top + 26); ctx.quadraticCurveTo(cx, top - 34, W + 20, top + 26); ctx.lineTo(W + 20, H + 20); ctx.lineTo(-20, H + 20); ctx.closePath(); paint('#8a4b2d', 5);
   ctx.beginPath(); ctx.moveTo(-20, top + 52); ctx.quadraticCurveTo(cx, top - 6, W + 20, top + 52); ctx.lineWidth = 3; ctx.setLineDash([12, 9]); ctx.strokeStyle = '#d9a066'; ctx.stroke(); ctx.setLineDash([]);
@@ -1188,18 +1266,21 @@ function spillScene(T) {
   }
   // Cup: carried in, fumbled, dropped
   const fall = ramp(T, 12.1, 12.5), tip = ramp(T, SLIP, SLIP + .4), inn = ramp(T, CLOSE + .1, SLIP - .1);
-  const ux = lerp(lerp(cx + 230, cx + 92, inn), cx + 108, fall), uy = lerp(lerp(sy - 330, sy - 168, inn) + (T < SLIP ? Math.sin(T * 9) * 4 : 0), sy + 122, fall);
+  const side = bal && bal.side > 0 ? 1 : -1, sway = bal ? bal.a : 0;
+  const ux = lerp(lerp(cx + 330, cx + 92 + sway * 24 * (1 - tip) - (side > 0 ? 100 * tip : 0), inn), cx + 108, fall), uy = lerp(lerp(sy + 120, sy - 168, inn) + (T < SLIP ? Math.sin(T * 9) * 4 : 0), sy + 122, fall);
   if (T > SLIP + .3 && T < 12.2) {
-    ctx.beginPath(); ctx.moveTo(ux - 42, uy + 6); ctx.quadraticCurveTo(ux - 60, uy + 40, ux - 54 + Math.sin(time * 20) * 2, sy + 34); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(ux + side * 42, uy + 6); ctx.quadraticCurveTo(ux + side * 60, uy + 40, ux + side * 54 + Math.sin(time * 20) * 2, sy + 34); ctx.lineCap = 'round';
     ctx.lineWidth = 23; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 16; ctx.strokeStyle = '#6b3d1e'; ctx.stroke();
-    for (let i = 0; i < 5; i++) { const k = (T * 3 + i / 5) % 1; oval(ux - 54 + (i - 2) * 24 * k, sy + 30 - Math.sin(k * Math.PI) * 34, 5, 5); paint('#6b3d1e', 2); }
+    for (let i = 0; i < 5; i++) { const k = (T * 3 + i / 5) % 1; oval(ux + side * 54 + (i - 2) * 24 * k, sy + 30 - Math.sin(k * Math.PI) * 34, 5, 5); paint('#6b3d1e', 2); }
   }
   if (T < 12.6) {
-    const ax = lerp(ux, cx + 250, fall), ay = lerp(uy, sy - 330, fall);
-    ctx.beginPath(); ctx.moveTo(cx + 660, sy - 960); ctx.lineTo(ax + 20, ay + 4); ctx.lineWidth = 52; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 43; ctx.strokeStyle = '#9a8f8a'; ctx.stroke();
+    const ax = lerp(ux, cx + 400, fall), ay = lerp(uy, H + 60, fall);
+    ctx.beginPath(); ctx.moveTo(cx + 420, H + 160); ctx.lineTo(ax + 20, ay + 4); ctx.lineWidth = 52; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 43; ctx.strokeStyle = '#9a8f8a'; ctx.stroke();
     oval(ax + 16, ay + 6, 25, 23); paint('#43322e');
   }
-  cup(ux, uy, -tip * 1.75, 1.35, T < SLIP + .2);
+  cup(ux, uy, bal ? sway * .5 + side * tip * 1.25 : -tip * 1.75, 1.35, T < SLIP + .2);
+  if (bal && bal.on && Math.abs(sway) > .6) for (let i = 0; i < 3; i++) { const k = (time * 2 + i / 3) % 1; oval(ux + Math.sign(sway) * (28 + k * 20), uy - 34 + k * k * 60, 4, 4); paint('#6b3d1e', 2); }
+  if (iced && T > SLIP + .5) for (let i = 0; i < 4; i++) { const k = ramp(T, SLIP + .5 + i * .3, SLIP + 1 + i * .3); if (k > 0) { ctx.save(); ctx.translate(lerp(ux + side * 50, cx - 40 + i * 44, k), lerp(uy, sy + 66, k * k)); ctx.rotate(i + k * 3); rr(-8, -8, 16, 16, 3); paint('#eafaff', 3); ctx.restore(); } }
   if (T < SLIP) steam(ux, uy - 52, .85);
 
   // Sparks
@@ -1211,7 +1292,48 @@ function spillScene(T) {
       ctx.lineWidth = 8; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 4; ctx.strokeStyle = '#ffe27a'; ctx.stroke();
     }
   }
+  ctx.restore();
+  if (bal && T < SLIP + .6) balanceMeter(cx);
   if (T > SLIP && T < 12.6) { ctx.globalAlpha = clamp((12.6 - T) * 4, 0, 1); caption('Oops!', H * .4, 54); ctx.globalAlpha = 1; }
+}
+/* The upside-down U: keep the marker off both ends */
+function balanceMeter(cx) {
+  const R = 128, top = H * .29, cy = top + R, span = 1.36, a = clamp(bal.a, -1, 1), hot = Math.abs(a) > .68, dead = !bal.on;
+  const arc = (from, to, w, c) => { ctx.beginPath(); ctx.arc(cx, cy, R, -Math.PI / 2 + from * span, -Math.PI / 2 + to * span); ctx.lineWidth = w; ctx.strokeStyle = c; ctx.stroke(); };
+  ctx.lineCap = 'round'; arc(-1, 1, 28, INK); ctx.lineCap = 'butt';
+  arc(-1, 1, 18, '#d9402b'); arc(-.68, .68, 18, '#ffc928'); arc(-.34, .34, 18, '#5fae5a');
+  const drop = dead ? clamp((endT - BAL) * 3, 0, 1) : 0;
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(a * span * (1 + drop * .25)); ctx.translate(0, -R + drop * 90);
+  if (hot && !dead) ctx.translate(Math.sin(time * 50) * 1.6, 0);
+  ctx.beginPath(); ctx.moveTo(0, 9); ctx.lineTo(-15, -20); ctx.quadraticCurveTo(0, -31, 15, -20); ctx.closePath(); ctx.lineJoin = 'round'; paint(hot ? '#ff5040' : CREAM); ctx.restore();
+  if (dead) return;
+  ctx.save();
+  const small = matchMedia('(pointer: coarse)').matches ? ['Hold the left', 'or right side'] : ['Lean with the', 'arrow keys or mouse'];
+  const say = (text, y, size) => { ctx.font = `${size}px "Bowlby One", "Cooper Black", Impact, sans-serif`; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 7; ctx.strokeStyle = INK; ctx.strokeText(text, cx, y); ctx.fillStyle = CREAM; ctx.fillText(text, cx, y); };
+  say(hot ? 'Whoa!' : "Don't spill it!", top + 62, 25);
+  if (bal.t < 5) small.forEach((s, i) => say(s, top + 85 + i * 19, 14)); else say(`${Math.ceil(DRIVE - bal.t)}`, top + 98, 27);
+  ctx.restore();
+}
+/* Home, with the coffee still in the cup */
+function homeScene(T) {
+  const s = clamp(W / 420, 1, 1.18), roll = 1 - ramp(T, 0, 1.3), x = W / 2 - 18 * s - roll * (W * .5 + 220);
+  scenery(); roadway();
+  ctx.save(); ctx.translate(W / 2 + 22 * s, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
+  rr(-160, -222, 310, 180, 4); paint('#f6e7c6');
+  ctx.beginPath(); ctx.moveTo(-190, -214); ctx.lineTo(-5, -330); ctx.lineTo(180, -214); ctx.closePath(); paint('#a92a19');
+  rr(74, -330, 32, 62, 3); paint('#8a4b2d'); ctx.beginPath(); ctx.moveTo(-190, -214); ctx.lineTo(-5, -330); ctx.lineTo(180, -214); ctx.closePath(); paint('#a92a19');
+  for (const wx of [-136, 72]) { rr(wx, -186, 58, 60, 3); paint('#ffe27a'); ctx.beginPath(); ctx.moveTo(wx + 29, -186); ctx.lineTo(wx + 29, -126); ctx.moveTo(wx, -156); ctx.lineTo(wx + 58, -156); ctx.lineWidth = 3.5; ctx.stroke(); }
+  rr(-34, -170, 58, 128, 5); paint('#2f7fb8'); oval(12, -104, 4, 4); paint('#ffc928', 2);
+  rr(158, -96, 8, 56, 2); paint('#6b4630', 3); rr(136, -122, 52, 30, 8); paint('#2f7fb8'); label('DOC', 162, -101, 15, CREAM);
+  ctx.restore();
+  ctx.save(); ctx.translate(x, ground + 44); ctx.scale(s, s); ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.fillStyle = 'rgba(30,20,15,.3)'; oval(0, 0, 165, 10); ctx.fill();
+  rr(-88, -112, 26, 62, 9); paint('#f1e3cf');
+  ctx.save(); ctx.beginPath(); ctx.rect(-200, -420, 400, 360); ctx.clip(); ctx.translate(-26, -34); docAs({ v: roll * SPEED * .5, step: 0, look: 0, sad: 0, open: 0, chew: 0, hot: 0 }, true); ctx.restore();
+  carGlass(); arm(-46, -70, 20, -90); pan = -roll * 900; carShell(); pan = 0;
+  const lift = ramp(T, 1.7, 2.2) * 26; arm(8, -72, 30, -108 - lift); cup(34, -124 - lift, 0, .8); steam(34, -156 - lift);
+  if (T > 1.5 && T < 3.4) bubble('Not a drop.', -60, -262); else if (T >= 3.4) bubble('Worth $20.', -60, -262);
+  ctx.restore();
 }
 function hoseScene(T) {
   const s = clamp(W / 560, .74, 1.12), wet = T > SPRAY, k = clamp((T - HOP) / .7, 0, 1), soak = ramp(T, SPRAY, END - .5);
@@ -1256,10 +1378,16 @@ function hoseScene(T) {
     ctx.setLineDash([16, 22]); ctx.lineDashOffset = -time * 320; ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.setLineDash([]);
     if (reachK >= 1) for (let i = 0; i < 12; i++) { const f = (time * 2.1 + i / 12) % 1, a = -Math.PI / 2 + (hash(i) - .5) * 2.6; oval(ex + Math.cos(a) * 74 * f, ey + Math.sin(a) * 66 * f + 62 * f * f, 5 * (1 - f) + 2, 5 * (1 - f) + 2); paint('#bfe9f5', 2); }
   }
+  if (T < REACH) bubble('Back so soon?', 24, -250);
   if (T > SPRAY + .9 && T < END) bubble('That should do it.', 148, -226);
   ctx.restore(); pan = 0;
 }
 function endingScene() {
+  if (winT) {
+    homeScene(winT);
+    if (winT < .5) { ctx.globalAlpha = 1 - winT * 2; ctx.fillStyle = '#020102'; ctx.fillRect(-20, -20, W + 40, H + 40); ctx.globalAlpha = 1; }
+    return;
+  }
   const T = Math.min(endT, END);
   T < CLOSE ? driveScene(T) : T < HOSE ? spillScene(T) : hoseScene(T);
   const cutAway = Math.max(clamp(1 - (T - CUT) / .5, 0, 1), clamp(1 - Math.abs(T - CLOSE) / .22, 0, 1), clamp(1 - Math.abs(T - HOSE) / .22, 0, 1));
@@ -1588,7 +1716,7 @@ addEventListener('keydown', e => {
     e.preventDefault();
     if (mode === 'title' || (mode === 'over' && performance.now() - overAt > 600)) start();
     else if (mode === 'paused') resume();
-    else if (mode === 'ending') skipEnding();
+    else if (mode === 'ending' && !(bal && bal.on) && !(order && order.on)) skipEnding();
     else if (mode === 'room') beginIntro();
     else if (mode === 'intro' && introT > .5) endIntro();
   }
@@ -1597,7 +1725,16 @@ addEventListener('keyup', e => {
   if (LEFT.includes(e.code)) keys.left = false;
   if (RIGHT.includes(e.code)) keys.right = false;
 });
-const aim = e => { if (mode === 'play') target = clamp(e.clientX / scale, lo, hi); };
+const aim = e => {
+  if (mode === 'play') target = clamp(e.clientX / scale, lo, hi);
+  else if (mode === 'ending' && bal && bal.on) {
+    const off = e.clientX / scale - W / 2;
+    bal.lean = e.pointerType === 'mouse' ? clamp(off / (W * .25), -1, 1) : e.buttons ? Math.sign(off) : 0;
+  }
+};
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => { if (bal && e.pointerType !== 'mouse') bal.lean = 0; });
+$('hotBtn').onclick = () => takeOrder(false);
+$('coldBtn').onclick = () => takeOrder(true);
 canvas.addEventListener('pointerdown', e => { wakeAudio(); aim(e); });
 canvas.addEventListener('pointermove', aim);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
